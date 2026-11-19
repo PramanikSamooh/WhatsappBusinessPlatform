@@ -44,25 +44,54 @@ You can place outbound calls in three ways:
   what the AI should call about.
 - **One-off call from another system** (n8n, OneHub): `POST /api/voicelink/call` with
   `Authorization: Bearer <WA_API_KEY>` and the body `{"to": "98XXXXXXXX", "name": "...", "purpose": "..."}`.
-- **Call campaigns:** open **Campaigns → AI Calls**. The AI calls a list of people one at a time,
-  for any purpose (an event invite, an admissions follow-up, a fee reminder, ...).
+- **Call campaigns:** open **Campaigns → AI Calls**. The AI calls a list of people, several at a
+  time, for a birthday greeting, an admissions follow-up, a donation appeal or any other purpose.
 
 ### Call campaigns
 
 1. **New Call Campaign.** Fill in these fields:
+   - **Type**: *Birthday greeting*, *Lead / admissions*, *Donation appeal* or *Custom*. The type sets
+     the AI's goal and the outcomes it can record, and fills in a starter purpose and brief to edit.
    - **Purpose**: what the AI opens with, e.g. "invite them to the alumni meet on 15 Nov".
-   - **Brief**: details the AI can share and answer from, such as date, venue, fees and FAQs. It
-     applies to this campaign only, so the shared knowledge base doesn't need editing for each
-     campaign.
-   - **WhatsApp template** (optional): sent to each person after a call where they spoke, for
-     example one carrying the registration link.
+   - **Brief**: details the AI can share and answer from, such as date, venue, fees, the cause, and
+     FAQs. It applies to this campaign only, so the shared knowledge base doesn't need editing for
+     each campaign. The AI never states a fact, price or date that isn't in the brief or knowledge.
+   - **WhatsApp template** (optional), sent after a call where the person spoke, and **only when
+     the call ended as**: tick outcomes (e.g. *Interested*) to send it only to those people.
+   - **AI opens the call in** Hindi, English or Hinglish; it then follows whatever language the
+     person uses.
+   - **Calls at once** (up to the channels you own, `VOICELINK_MAX_CONCURRENT_CALLS`) and **max call
+     length** (default 4 min; the AI is told to wrap up 30 s before, then the call ends).
    - **Call hours** (IST, default 10:00–19:00), **attempts per person** (default 2) and **retry gap**
      (default 60 min).
-2. **Add people** with **Upload CSV** (a `phone` column and an optional `name` column) or **Add from
-   CRM** (filter by stage or tags, e.g. tag `alumni`). Duplicates and invalid numbers are skipped.
-3. **Start Calling.** People are dialled one at a time, waiting for each call to end. The number of
-   simultaneous calls is `VOICELINK_MAX_CONCURRENT_CALLS`, which defaults to 1 and should equal the
-   number of channels you own.
+2. **Add people** with **Upload CSV** or **Add from CRM** (filter by stage or tags, e.g. tag
+   `alumni`). The CSV needs a `phone` column and an optional `name` column. **Any other column**
+   (`course`, `city`, `last_donation`, `dob`, ...) is given to the AI as details about that person.
+   Duplicates, invalid numbers and numbers on the do-not-call list are left out.
+3. **Start Calling.** Up to *Calls at once* people are dialled together. All campaigns share the
+   channels, so two campaigns with 3 each on 4 channels run 4 calls in total.
+
+On every outbound call the AI:
+
+- confirms it is speaking to the right person, and asks when to call back if someone else answers;
+- offers to call back if they're busy or driving, and repeats the agreed time;
+- apologises and ends the call if they ask not to be called again (the number goes on the
+  do-not-call list);
+- says honestly that it's an AI assistant if asked;
+- hangs up without speaking if a voicemail, IVR or recorded announcement answers;
+- asks once if the person can hear it after 8 seconds of silence, then says goodbye;
+- records an **outcome** before its goodbye.
+
+| Outcome | Meaning | What happens next |
+|---|---|---|
+| Greeted | Birthday wish delivered | Done |
+| Interested | Wants details, to join or to be contacted | Done; follow-up template if chosen |
+| Pledged | Agreed to donate (amount and cause saved) | Done; follow-up template if chosen |
+| Call back | Asked to be called at another time | Re-dialled at that time (next call window if outside hours), up to 2 extra attempts |
+| Not interested / Already done | Declined, or already enrolled or donated | Done |
+| Wrong number | Not the person, and they don't know them | Done, no follow-up |
+| Do not call | Asked not to be called again | Added to the do-not-call list, no follow-up |
+| Machine / IVR, No response | Nobody to talk to | Retried like a missed call |
 
 Each person moves through these statuses:
 
@@ -71,25 +100,39 @@ Each person moves through these statuses:
 | pending | Not called yet |
 | dialing | VoiceLink is ringing them |
 | in call | Talking to the AI |
-| completed | Talked. Shows as "wants a callback" if they asked for a person |
+| completed | Talked; see the outcome |
+| call back | Waiting for the time they asked for |
 | no answer / busy | Retried after the retry gap until the attempts run out |
 | failed | VoiceLink refused the dial (shown with the reason) |
+| skipped | On the do-not-call list, or not allowed in test mode |
 
+The campaign shows how many were called and reached, talk minutes, and a count per outcome.
 Answered calls also appear in the **Calls** tab with transcript and recording.
 
 Other behaviour:
 
-- **Pause** finishes the call in progress, then stops. **Resume** carries on where it left off.
+- **Pause** finishes the calls in progress, then stops. **Resume** carries on where it left off.
 - A campaign that was running when the server restarted (for example on a redeploy) resumes by
   itself.
 - If VoiceLink refuses 3 dials in a row (empty wallet, bad credentials, ...), the campaign pauses
   itself and shows the error at the top of the campaign.
-- **Export Results** downloads a CSV of every person's outcome.
+- **Export Results** downloads a CSV with every person's status, outcome, callback time, interest,
+  amount, notes and their CSV details.
+
+### Do-not-call list and test mode
+
+- **Do-not-call list** (button on the AI Calls page): numbers no campaign or AI Call button will
+  dial. People who ask on a call not to be called again are added automatically; you can add or
+  remove numbers by hand.
+- **Test mode:** set `OUTBOUND_ALLOWED_TAG` (e.g. `test-approved`) and only CRM contacts with that
+  tag can be called. Everyone else in a campaign is skipped, and the AI Call button refuses them. A
+  banner on the AI Calls page shows when test mode is on. Tag the members who agreed to test in the
+  Contacts tab.
 
 Before a large campaign, check:
 
 - **Wallet:** the *client* account's wallet pays for calls, at roughly ₹0.50 per minute.
-- **Throughput:** about 30 calls an hour per channel.
+- **Throughput:** about 25–30 calls an hour per channel.
 - **Regulation:** for promotional calling in India, TRAI expects a registered 140-series number.
   Only call people who have a relationship with you and haven't opted out.
 

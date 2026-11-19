@@ -26,7 +26,12 @@ import os
 from loguru import logger
 from pipecat.adapters.schemas.function_schema import FunctionSchema
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
-from pipecat.frames.frames import EndFrame, LLMRunFrame, OutputTransportMessageUrgentFrame
+from pipecat.frames.frames import (
+    EndFrame,
+    LLMMessagesAppendFrame,
+    LLMRunFrame,
+    OutputTransportMessageUrgentFrame,
+)
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
@@ -48,7 +53,20 @@ from bot import (
     build_voice_services,
     save_recording,
 )
-from call_campaign_db import get_call_campaign, update_call_recipient
+from call_campaign_db import (
+    add_do_not_call,
+    get_call_campaign,
+    get_call_recipient,
+    update_call_recipient,
+)
+from call_scripts import (
+    CAMPAIGN_TYPES,
+    NO_FOLLOWUP_OUTCOMES,
+    UNREACHED_OUTCOMES,
+    call_rules,
+    outcome_function,
+    parse_callback_time,
+)
 from chat_db import add_message, get_or_create_conversation
 from contacts_db import get_or_create_contact, is_blocked
 from db import complete_call_record, create_call_record
@@ -79,6 +97,16 @@ _FOLLOWUP_TEMPLATE_LANG = os.getenv("VOICELINK_FOLLOWUP_TEMPLATE_LANG", "en")
 # resamples VoiceLink's 8 kHz A-law to and from these.
 _PIPELINE_IN_RATE = 16000
 _PIPELINE_OUT_RATE = 24000
+
+# Outbound calls: seconds of silence after the AI speaks before it checks in,
+# the length cap for one-off calls (campaigns set their own), and how long
+# before the cap the AI is asked to wrap up.
+_SILENCE_SECS = 8
+_ONE_OFF_MAX_CALL_SECS = 300
+_WRAP_UP_SECS = 30
+# Marks instructions slipped to the AI mid-call; they are left out of transcripts.
+_NOTE_PREFIX = "[Note to assistant]"
+_UNREACHED_REASON = {"machine": "answering machine / recorded message", "no_response": "no one spoke"}
 
 _DEFAULT_OUTBOUND_PROMPT = """You are an AI voice assistant for {business_name}{business_location}, making an outbound call
 to {customer_name} about: {purpose}. Introduce yourself and the reason in one or two sentences, keep replies short,
@@ -153,7 +181,8 @@ def _is_outbound(start: StartEvent) -> bool:
 
 
 def _build_system_prompt(
-    outbound: bool, knowledge: str, customer_name: str, purpose: str, brief: str = ""
+    outbound: bool, knowledge: str, customer_name: str, purpose: str, brief: str = "",
+    call_handling: str = "",
 ) -> str:
     business_label = _BUSINESS_NAME
     if _BUSINESS_SHORT and _BUSINESS_SHORT != _BUSINESS_NAME:
@@ -174,7 +203,42 @@ def _build_system_prompt(
         # Campaign-specific details (event info, FAQs) — kept out of the shared
         # knowledge base so each campaign can carry its own.
         prompt += f"\n\nCALL BRIEF (details for this call; use them to answer questions):\n{brief}"
-    return prompt + (_TRANSFER_RULE if _TRANSFER_NUMBER else "")
+    return prompt + (_TRANSFER_RULE if _TRANSFER_NUMBER else "") + call_handling
+
+
+def _json_dict(value) -> dict:
+    try:
+        parsed = json.loads(value or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+async def _save_campaign_outcome(
+    recipient_id: str, campaign: dict, outcome: str, details: dict,
+    duration_seconds: float, handoff_requested: bool,
+):
+    """Store a campaign call's outcome and decide what happens to the person next."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    gap = campaign.get("retry_gap_minutes")
+    retry_at = now + datetime.timedelta(minutes=int(60 if gap is None else gap))
+    fields = dict(
+        status="completed",
+        duration_seconds=duration_seconds,
+        handoff_requested=1 if handoff_requested else 0,
+        outcome=outcome,
+        outcome_details=json.dumps(details, ensure_ascii=False),
+    )
+    if outcome in UNREACHED_OUTCOMES:
+        # Nobody to talk to: retry like a missed call.
+        fields.update(status="no_answer", hangup_reason=_UNREACHED_REASON[outcome],
+                      next_attempt_at=retry_at.isoformat())
+    elif outcome == "callback":
+        # At the time they asked for; outside call hours it goes at the next window.
+        at = parse_callback_time(details.get("callback_at", ""))
+        fields.update(status="callback",
+                      next_attempt_at=(at.astimezone(datetime.timezone.utc) if at else retry_at).isoformat())
+    await update_call_recipient(recipient_id, **fields)
 
 
 async def _send_phone_followup(phone, name, handoff_requested, transcript, topics, knowledge, template=""):
@@ -222,8 +286,12 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
     recipient_id = str(params.get("recipient_id") or "")
     campaign_id = str(params.get("call_campaign_id") or "")
     campaign = await get_call_campaign(campaign_id) if campaign_id else None
+    recipient = await get_call_recipient(recipient_id) if recipient_id else None
     if campaign:
         purpose = purpose or campaign["purpose"]
+    # None for one-off outbound calls, which have no outcome to record.
+    campaign_type = (campaign.get("campaign_type") or "custom") if campaign else None
+    max_call_seconds = int((campaign or {}).get("max_call_seconds") or _ONE_OFF_MAX_CALL_SECS)
     logger.info(
         f"Call {call_id}: phone {direction} {caller_phone} ({caller_name or 'unknown'}) "
         f"voicelink_call_sid={start.call_sid} params={params}"
@@ -254,21 +322,38 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
         ),
     )
 
+    call_handling = ""
+    if outbound:
+        call_handling = call_rules(
+            caller_name,
+            _BUSINESS_SHORT or _BUSINESS_NAME,
+            (campaign or {}).get("language") or "hindi",
+            max_call_seconds,
+            campaign_type,
+            _json_dict((recipient or {}).get("variables")),
+        )
     # Same engine and voice as WhatsApp calls (VOICE_ENGINE: gemini or sarvam).
     listen, respond, llm, user_params = build_voice_services(
         _build_system_prompt(
-            outbound, knowledge_context, caller_name, purpose, (campaign or {}).get("brief", "")
+            outbound, knowledge_context, caller_name, purpose, (campaign or {}).get("brief", ""),
+            call_handling,
         )
     )
+    if outbound:
+        # Fires when the person stays silent this long after the AI stops speaking.
+        user_params.user_idle_timeout = _SILENCE_SECS
 
     if outbound:
+        who = caller_name or "the customer"
         kickoff = (
-            f"The call to {caller_name or 'the customer'} has just been answered. "
-            "Greet them and say why you are calling."
+            f"The call to {who} has just been answered. Greet them, confirm you are speaking "
+            f"with {who}, and say why you are calling."
         )
     else:
         kickoff = f"A customer is calling {_BUSINESS_SHORT or _BUSINESS_NAME}. Greet them briefly."
     tools = [_end_call_function] + ([_transfer_call_function] if _TRANSFER_NUMBER else [])
+    if campaign_type is not None:
+        tools.append(outcome_function(campaign_type))
     context = LLMContext(
         [{"role": "user", "content": kickoff}], tools=ToolsSchema(standard_tools=tools)
     )
@@ -303,6 +388,9 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
         "connected_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "transferred_to": "",
         "finalized": False,
+        "outcome": "",          # set by the record_outcome tool
+        "outcome_details": {},
+        "silences": 0,          # idle timeouts since the person last spoke
     }
 
     try:
@@ -337,8 +425,10 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
         transcript = []
         for msg in context.messages:
             role, content = msg.get("role", ""), msg.get("content", "")
-            if role in ("user", "assistant") and content and content != kickoff:
+            if (role in ("user", "assistant") and content and content != kickoff
+                    and not str(content).startswith(_NOTE_PREFIX)):
                 transcript.append({"role": role, "content": str(content)})
+        spoke = any(t["role"] == "user" for t in transcript)
         handoff_requested, handoff_reason = detect_handoff(transcript)
         if state["transferred_to"]:
             handoff_requested, handoff_reason = True, f"Transferred to {state['transferred_to']}"
@@ -373,19 +463,34 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
         except Exception as e:
             logger.error(f"Call {call_id}: CRITICAL — failed to update DB record: {e}", exc_info=True)
 
+        outcome = ""
         if recipient_id:
+            # The AI's own record of the call, or a best guess if it never made one.
+            outcome = state["outcome"] or (
+                ("callback" if handoff_requested else "other") if spoke else "no_response"
+            )
             try:
-                await update_call_recipient(
-                    recipient_id,
-                    status="completed",
-                    duration_seconds=duration_seconds,
-                    handoff_requested=1 if handoff_requested else 0,
+                await _save_campaign_outcome(
+                    recipient_id, campaign or {}, outcome, state["outcome_details"],
+                    duration_seconds, handoff_requested,
                 )
+                if outcome == "do_not_call" and caller_phone:
+                    await add_do_not_call(
+                        caller_phone,
+                        reason=state["outcome_details"].get("notes") or "asked on a call",
+                        source=f"call campaign: {(campaign or {}).get('name', '')}",
+                    )
             except Exception as e:
                 logger.error(f"Call {call_id}: Failed to update campaign recipient: {e}")
+            logger.info(f"Call {call_id}: campaign outcome {outcome} {state['outcome_details']}")
 
-        # Skip follow-ups for calls where nobody spoke (no answer / instant hangup).
-        if caller_phone and any(t["role"] == "user" for t in transcript):
+        followup_on = [o.strip() for o in ((campaign or {}).get("followup_on") or "").split(",") if o.strip()]
+        wants_followup = (
+            spoke  # nobody spoke = no answer / instant hang-up
+            and outcome not in NO_FOLLOWUP_OUTCOMES
+            and (not outcome or not followup_on or outcome in followup_on)
+        )
+        if caller_phone and wants_followup:
             try:
                 await _send_phone_followup(
                     caller_phone, caller_name, handoff_requested, transcript, topics, knowledge_context,
@@ -429,6 +534,26 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
         await asyncio.sleep(3)
         await task.queue_frame(EndFrame())
 
+    async def handle_record_outcome(fn: FunctionCallParams):
+        args = fn.arguments or {}
+        allowed = CAMPAIGN_TYPES.get(campaign_type, CAMPAIGN_TYPES["custom"])["outcomes"]
+        outcome = str(args.get("outcome") or "")
+        if outcome not in allowed:
+            await fn.result_callback(
+                {"status": "error", "instruction": f"outcome must be one of: {', '.join(allowed)}"}
+            )
+            return
+        state["outcome"] = outcome
+        state["outcome_details"] = {
+            k: args[k] for k in ("callback_at", "interest", "amount", "notes") if args.get(k) not in (None, "")
+        }
+        logger.info(f"Call {call_id}: outcome recorded — {outcome} {state['outcome_details']}")
+        if outcome == "machine":
+            instruction = "Recorded. Call end_call now, without speaking."
+        else:
+            instruction = "Recorded. Now say a short goodbye and then call end_call."
+        await fn.result_callback({"status": "recorded", "instruction": instruction})
+
     async def handle_transfer_call(fn: FunctionCallParams):
         reason = fn.arguments.get("reason", "")
         if state["transferred_to"]:
@@ -450,6 +575,49 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
     llm.register_function("end_call", handle_end_call)
     if _TRANSFER_NUMBER:
         llm.register_function("transfer_call", handle_transfer_call)
+    if campaign_type is not None:
+        llm.register_function("record_outcome", handle_record_outcome)
+
+    async def note_to_ai(text: str):
+        """Tell the AI something mid-call (kept out of the saved transcript)."""
+        await task.queue_frame(
+            LLMMessagesAppendFrame(messages=[{"role": "user", "content": f"{_NOTE_PREFIX} {text}"}], run_llm=True)
+        )
+
+    @user_aggregator.event_handler("on_user_turn_started")
+    async def on_user_turn_started(aggregator, strategy):
+        state["silences"] = 0
+
+    @user_aggregator.event_handler("on_user_turn_idle")
+    async def on_user_idle(aggregator):
+        """Silence on the line after the AI spoke: check once, then say goodbye, then hang up."""
+        if state["finalized"] or state["transferred_to"]:
+            return
+        state["silences"] += 1
+        logger.info(f"Call {call_id}: no reply for {_SILENCE_SECS}s (#{state['silences']})")
+        if state["silences"] == 1:
+            await note_to_ai("The person has not said anything. Ask once, briefly, whether they can hear you.")
+        elif state["silences"] == 2:
+            await note_to_ai("There is still no reply. Say a short goodbye and call end_call.")
+        else:
+            await task.queue_frame(EndFrame())
+
+    async def enforce_time_limit():
+        """Ask the AI to wrap up near the limit, then hang up if it hasn't."""
+        await asyncio.sleep(max(30, max_call_seconds - _WRAP_UP_SECS))
+        if state["finalized"] or state["transferred_to"]:
+            return
+        logger.info(f"Call {call_id}: {max_call_seconds}s limit near, asking the AI to wrap up")
+        await note_to_ai(
+            "Time is almost up. Record the outcome if you have not yet, then say a short "
+            "goodbye and call end_call."
+        )
+        await asyncio.sleep(_WRAP_UP_SECS + 15)
+        if not state["finalized"] and not state["transferred_to"]:
+            logger.info(f"Call {call_id}: time limit reached, hanging up")
+            await task.queue_frame(EndFrame())
+
+    time_limit_task = None
 
     @audiobuffer.event_handler("on_audio_data")
     async def on_audio_data(buffer, audio, sample_rate, num_channels):
@@ -457,8 +625,11 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
 
     @transport.event_handler("on_client_connected")
     async def on_connected(transport_obj, client):
+        nonlocal time_limit_task
         await audiobuffer.start_recording()
         await task.queue_frames([LLMRunFrame()])
+        if outbound:
+            time_limit_task = asyncio.create_task(enforce_time_limit())
 
     @transport.event_handler("on_client_disconnected")
     async def on_disconnected(transport_obj, client):
@@ -471,6 +642,8 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
     try:
         await PipelineRunner(handle_sigint=False).run(task)
     finally:
+        if time_limit_task:
+            time_limit_task.cancel()
         for key in live_keys:
             if _live_calls.get(key) is task:
                 del _live_calls[key]

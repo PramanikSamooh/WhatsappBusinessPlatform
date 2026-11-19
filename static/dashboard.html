@@ -348,11 +348,13 @@
                         <option value="completed">Completed</option>
                         <option value="failed">Failed</option>
                     </select>
-                    <span class="text-xs text-gray-400">The AI calls each person one by one, within call hours.</span>
-                    <div class="ml-auto">
+                    <span class="text-xs text-gray-400">The AI calls each person, several at a time, within call hours.</span>
+                    <div class="ml-auto flex gap-2">
+                        <button onclick="showDoNotCall()" class="text-sm bg-gray-200 text-gray-700 px-3 py-1.5 rounded hover:bg-gray-300">Do-not-call list</button>
                         <button onclick="showCallCampaignModal()" class="text-sm bg-blue-500 text-white px-3 py-1.5 rounded hover:bg-blue-600">+ New Call Campaign</button>
                     </div>
                 </div>
+                <p id="call-test-mode-banner" class="hidden mb-3 text-xs bg-amber-50 text-amber-800 border border-amber-200 rounded p-2"></p>
                 <div class="bg-white rounded-lg shadow-sm border overflow-x-auto desktop-table">
                     <table class="w-full text-sm">
                         <thead class="bg-gray-50 border-b">
@@ -730,6 +732,33 @@
             </div>
         </div>
 
+        <!-- Do-not-call list Modal -->
+        <div id="dnc-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+            <div class="bg-white rounded-lg shadow-xl p-6 w-full max-w-xl mx-4 max-h-[90vh] overflow-y-auto modal-content">
+                <div class="flex items-center justify-between mb-2">
+                    <h3 class="text-lg font-bold text-gray-900">Do-not-call list</h3>
+                    <button onclick="closeDoNotCall()" class="text-gray-400 hover:text-gray-600 text-xl">&times;</button>
+                </div>
+                <p class="text-xs text-gray-500 mb-3">No AI call goes to these numbers, from any campaign or the AI Call button. People who ask on a call not to be called again are added automatically.</p>
+                <div class="flex flex-wrap gap-2 mb-3">
+                    <input id="dnc-phone" type="text" placeholder="Phone number" class="text-sm border rounded px-2 py-1 w-40">
+                    <input id="dnc-reason" type="text" placeholder="Reason (optional)" class="text-sm border rounded px-2 py-1 flex-1">
+                    <button onclick="addDoNotCall()" class="text-sm bg-red-500 text-white px-3 py-1 rounded hover:bg-red-600">Add</button>
+                </div>
+                <table class="w-full text-xs">
+                    <thead class="bg-gray-50 border-b">
+                        <tr>
+                            <th class="text-left px-3 py-1 font-medium text-gray-600">Phone</th>
+                            <th class="text-left px-3 py-1 font-medium text-gray-600">Reason</th>
+                            <th class="text-left px-3 py-1 font-medium text-gray-600">Added</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody id="dnc-body"></tbody>
+                </table>
+            </div>
+        </div>
+
         <!-- Create / Edit AI Call Campaign Modal -->
         <div id="call-campaign-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
             <div class="bg-white rounded-lg shadow-xl p-6 w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto modal-content">
@@ -738,9 +767,15 @@
                     <button onclick="closeCallCampaignModal()" class="text-gray-400 hover:text-gray-600 text-xl">&times;</button>
                 </div>
                 <div class="space-y-3">
-                    <div>
-                        <label class="block text-xs font-medium text-gray-500 mb-1">Campaign Name</label>
-                        <input id="ccm-name" type="text" placeholder="e.g. Alumni Meet Nov 2026" class="w-full border rounded px-3 py-1.5 text-sm">
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div class="md:col-span-2">
+                            <label class="block text-xs font-medium text-gray-500 mb-1">Campaign Name</label>
+                            <input id="ccm-name" type="text" placeholder="e.g. Alumni Meet Nov 2026" class="w-full border rounded px-3 py-1.5 text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-gray-500 mb-1">Type</label>
+                            <select id="ccm-type" onchange="onCallTypeChange()" class="w-full border rounded px-3 py-1.5 text-sm"></select>
+                        </div>
                     </div>
                     <div>
                         <label class="block text-xs font-medium text-gray-500 mb-1">Purpose of the call <span class="text-gray-400">(the AI opens with this)</span></label>
@@ -753,6 +788,28 @@
                     <div>
                         <label class="block text-xs font-medium text-gray-500 mb-1">WhatsApp follow-up after the call <span class="text-gray-400">(optional approved template; {{1}} = name)</span></label>
                         <select id="ccm-followup" class="w-full border rounded px-3 py-1.5 text-sm"><option value="">Default follow-up</option></select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-gray-500 mb-1">Send the follow-up only when the call ended as <span class="text-gray-400">(none ticked = everyone the AI spoke with)</span></label>
+                        <div id="ccm-followup-on" class="flex flex-wrap gap-x-4 gap-y-1 text-sm"></div>
+                    </div>
+                    <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
+                        <div>
+                            <label class="block text-xs font-medium text-gray-500 mb-1">AI opens the call in</label>
+                            <select id="ccm-language" class="w-full border rounded px-2 py-1.5 text-sm">
+                                <option value="hindi">Hindi</option>
+                                <option value="english">English</option>
+                                <option value="hinglish">Hinglish</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-gray-500 mb-1">Calls at once <span id="ccm-channels-hint" class="text-gray-400"></span></label>
+                            <input id="ccm-parallel" type="number" min="1" max="50" value="1" class="w-full border rounded px-2 py-1.5 text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-gray-500 mb-1">Max call length (min)</label>
+                            <input id="ccm-max-minutes" type="number" min="1" max="15" value="4" class="w-full border rounded px-2 py-1.5 text-sm">
+                        </div>
                     </div>
                     <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
                         <div>
@@ -801,6 +858,8 @@
                     <div class="bg-red-50 rounded p-2 text-center"><p class="text-xs text-gray-500">Failed</p><p id="ccd-failed" class="text-lg font-bold text-red-600">-</p></div>
                     <div class="bg-blue-50 rounded p-2 text-center"><p class="text-xs text-gray-500">Pending</p><p id="ccd-pending" class="text-lg font-bold text-blue-600">-</p></div>
                 </div>
+                <p id="ccd-reach" class="text-xs text-gray-500 mb-2"></p>
+                <div id="ccd-outcomes" class="flex flex-wrap gap-2 mb-4"></div>
                 <div class="flex flex-wrap gap-2 mb-4">
                     <button id="ccd-start-btn" onclick="startCallCampaign()" class="hidden text-sm bg-green-500 text-white px-3 py-1.5 rounded hover:bg-green-600">Start Calling</button>
                     <button id="ccd-pause-btn" onclick="pauseCallCampaign()" class="hidden text-sm bg-yellow-500 text-white px-3 py-1.5 rounded hover:bg-yellow-600">Pause</button>
@@ -811,7 +870,7 @@
                     <button id="ccd-delete-btn" onclick="deleteCallCampaign()" class="text-sm bg-red-100 text-red-700 px-3 py-1.5 rounded hover:bg-red-200">Delete</button>
                 </div>
                 <div id="ccd-upload-area" class="hidden mb-4 p-3 bg-gray-50 rounded border">
-                    <p class="text-xs text-gray-500 mb-2">CSV with a <code>phone</code> column and optional <code>name</code> column. Indian numbers, 10-digit or with 91.</p>
+                    <p class="text-xs text-gray-500 mb-2">CSV with a <code>phone</code> column and optional <code>name</code> column. Indian numbers, 10-digit or with 91. Any other columns (e.g. <code>course</code>, <code>city</code>, <code>last_donation</code>) are given to the AI as details about that person.</p>
                     <input id="ccd-upload-file" type="file" accept=".csv" onchange="previewCallRecipients()" class="text-sm mb-2">
                     <div id="ccd-upload-preview" class="hidden text-xs mb-2"></div>
                     <button id="ccd-upload-confirm" onclick="confirmCallRecipients()" disabled class="text-sm bg-green-500 text-white px-3 py-1 rounded hover:bg-green-600 disabled:opacity-50">Add</button>
@@ -846,6 +905,7 @@
                                 <th class="text-left px-3 py-1 font-medium text-gray-600">Phone</th>
                                 <th class="text-left px-3 py-1 font-medium text-gray-600">Name</th>
                                 <th class="text-left px-3 py-1 font-medium text-gray-600">Status</th>
+                                <th class="text-left px-3 py-1 font-medium text-gray-600">Outcome</th>
                                 <th class="text-left px-3 py-1 font-medium text-gray-600">Attempts</th>
                                 <th class="text-left px-3 py-1 font-medium text-gray-600">Last attempt</th>
                                 <th class="text-left px-3 py-1 font-medium text-gray-600">Duration</th>
@@ -2764,20 +2824,54 @@
         if (calls) loadCallCampaigns(); else loadCampaigns();
     }
 
+    // Campaign types, outcomes, channel count and test mode, from the server (loaded once).
+    let callTypesInfo = null;
+    async function loadCallTypes() {
+        if (!callTypesInfo) callTypesInfo = await (await authFetch('/api/call-campaigns/types')).json();
+        return callTypesInfo;
+    }
+
+    const OUTCOME_LABELS = {
+        greeted: 'Greeted', interested: 'Interested', pledged: 'Pledged', callback: 'Call back',
+        not_interested: 'Not interested', already_done: 'Already done', wrong_number: 'Wrong number',
+        do_not_call: 'Do not call', machine: 'Machine / IVR', no_response: 'No response', other: 'Other',
+    };
+    const OUTCOME_CLASSES = {
+        greeted: 'bg-green-100 text-green-700', interested: 'bg-green-100 text-green-700',
+        pledged: 'bg-emerald-100 text-emerald-700', callback: 'bg-blue-100 text-blue-700',
+        not_interested: 'bg-gray-100 text-gray-600', already_done: 'bg-gray-100 text-gray-600',
+        wrong_number: 'bg-orange-100 text-orange-700', do_not_call: 'bg-red-100 text-red-700',
+        machine: 'bg-yellow-100 text-yellow-700', no_response: 'bg-yellow-100 text-yellow-700',
+    };
+    function outcomeBadge(outcome) {
+        if (!outcome) return '-';
+        return `<span class="badge ${OUTCOME_CLASSES[outcome] || 'bg-gray-100 text-gray-600'}">${escapeHtml(OUTCOME_LABELS[outcome] || outcome)}</span>`;
+    }
+    function parseJsonObject(value) {
+        try { const v = JSON.parse(value || '{}'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; }
+    }
+
     function callRecipientBadge(status) {
         const cls = {
             pending: 'bg-gray-100 text-gray-600', dialing: 'bg-blue-100 text-blue-700',
             in_call: 'bg-indigo-100 text-indigo-700', completed: 'bg-green-100 text-green-700',
             no_answer: 'bg-yellow-100 text-yellow-700', busy: 'bg-yellow-100 text-yellow-700',
-            failed: 'bg-red-100 text-red-700',
+            failed: 'bg-red-100 text-red-700', callback: 'bg-blue-100 text-blue-700',
+            skipped: 'bg-gray-200 text-gray-500',
         }[status] || 'bg-gray-100 text-gray-600';
-        const label = { in_call: 'in call', no_answer: 'no answer' }[status] || status;
+        const label = { in_call: 'in call', no_answer: 'no answer', callback: 'call back' }[status] || status;
         return `<span class="badge ${cls}">${escapeHtml(label)}</span>`;
     }
 
     async function loadCallCampaigns() {
         const status = document.getElementById('call-campaigns-status-filter').value;
         try {
+            const info = await loadCallTypes();
+            const banner = document.getElementById('call-test-mode-banner');
+            banner.textContent = info.test_mode_tag
+                ? `Test mode: only CRM contacts tagged "${info.test_mode_tag}" will be called. Everyone else in a campaign is skipped.`
+                : '';
+            banner.classList.toggle('hidden', !info.test_mode_tag);
             const res = await authFetch(`/api/call-campaigns${status ? '?status=' + encodeURIComponent(status) : ''}`);
             const campaigns = (await res.json()).campaigns || [];
             const tbody = document.getElementById('call-campaigns-body');
@@ -2822,7 +2916,7 @@
     }
 
     async function quickCallCampaign(id, action) {
-        if (action === 'start' && !confirm('Start calling? The AI will phone each person one by one (uses VoiceLink balance).')) return;
+        if (action === 'start' && !confirm('Start calling? The AI will phone each person on the list (uses VoiceLink balance).')) return;
         try { await authFetch(`/api/call-campaigns/${id}/${action}`, { method: 'POST' }); }
         catch (e) { if (e.message !== 'Unauthorized') alert('Failed: ' + e.message); }
         setTimeout(loadCallCampaigns, 500);
@@ -2841,8 +2935,15 @@
         select.value = selected || '';
     }
 
-    function showCallCampaignModal(campaign) {
+    async function showCallCampaignModal(campaign) {
         editingCallCampaignId = campaign ? campaign.id : null;
+        let info;
+        try { info = await loadCallTypes(); } catch (e) { if (e.message !== 'Unauthorized') alert('Failed to load campaign types: ' + e.message); return; }
+        const typeSelect = document.getElementById('ccm-type');
+        typeSelect.innerHTML = Object.entries(info.types).map(([key, t]) =>
+            `<option value="${escapeAttr(key)}">${escapeHtml(t.label)}</option>`).join('');
+        typeSelect.value = campaign ? (campaign.campaign_type || 'custom') : 'custom';
+        typeSelect.dataset.previous = typeSelect.value;
         document.getElementById('ccm-title').textContent = campaign ? 'Edit AI Call Campaign' : 'New AI Call Campaign';
         document.getElementById('ccm-name').value = campaign ? campaign.name : '';
         document.getElementById('ccm-purpose').value = campaign ? campaign.purpose : '';
@@ -2851,9 +2952,36 @@
         document.getElementById('ccm-window-end').value = campaign ? campaign.call_window_end : '19:00';
         document.getElementById('ccm-attempts').value = campaign ? campaign.max_attempts : 2;
         document.getElementById('ccm-retry-gap').value = campaign ? campaign.retry_gap_minutes : 60;
+        document.getElementById('ccm-language').value = campaign ? (campaign.language || 'hindi') : 'hindi';
+        const parallel = document.getElementById('ccm-parallel');
+        parallel.max = info.channels;
+        parallel.value = campaign ? (campaign.max_parallel || 1) : 1;
+        document.getElementById('ccm-channels-hint').textContent = `(max ${info.channels} channel${info.channels === 1 ? '' : 's'})`;
+        document.getElementById('ccm-max-minutes').value = campaign ? Math.round((campaign.max_call_seconds || 240) / 60) : 4;
+        renderFollowupOutcomes(typeSelect.value, campaign ? (campaign.followup_on || '').split(',').filter(Boolean) : []);
         document.getElementById('ccm-error').classList.add('hidden');
         loadFollowupTemplateOptions(campaign ? campaign.followup_template : '');
         document.getElementById('call-campaign-modal').classList.remove('hidden');
+    }
+
+    function renderFollowupOutcomes(type, checked) {
+        const outcomes = (callTypesInfo.types[type] || callTypesInfo.types.custom).outcomes
+            .filter(o => !['wrong_number', 'do_not_call', 'machine'].includes(o));
+        document.getElementById('ccm-followup-on').innerHTML = outcomes.map(o => `
+            <label class="inline-flex items-center gap-1"><input type="checkbox" value="${escapeAttr(o)}" ${checked.includes(o) ? 'checked' : ''}> ${escapeHtml(OUTCOME_LABELS[o] || o)}</label>`).join('');
+    }
+
+    // Switching type fills in its starter purpose and brief, unless you have already written your own.
+    function onCallTypeChange() {
+        const select = document.getElementById('ccm-type');
+        const previous = callTypesInfo.types[select.dataset.previous] || {};
+        const next = callTypesInfo.types[select.value];
+        for (const [id, key] of [['ccm-purpose', 'purpose'], ['ccm-brief', 'brief']]) {
+            const el = document.getElementById(id);
+            if (!el.value.trim() || el.value === previous[key]) el.value = next[key] || '';
+        }
+        renderFollowupOutcomes(select.value, []);
+        select.dataset.previous = select.value;
     }
 
     function closeCallCampaignModal() {
@@ -2871,6 +2999,11 @@
             call_window_end: document.getElementById('ccm-window-end').value,
             max_attempts: parseInt(document.getElementById('ccm-attempts').value || '2', 10),
             retry_gap_minutes: parseInt(document.getElementById('ccm-retry-gap').value || '60', 10),
+            campaign_type: document.getElementById('ccm-type').value,
+            language: document.getElementById('ccm-language').value,
+            max_parallel: parseInt(document.getElementById('ccm-parallel').value || '1', 10),
+            max_call_seconds: 60 * parseInt(document.getElementById('ccm-max-minutes').value || '4', 10),
+            followup_on: [...document.querySelectorAll('#ccm-followup-on input:checked')].map(i => i.value).join(','),
         };
         const errEl = document.getElementById('ccm-error');
         if (!body.name || !body.purpose) {
@@ -2905,10 +3038,13 @@
             const s = c.recipient_stats || {};
             document.getElementById('ccd-title').textContent = c.name;
             document.getElementById('ccd-purpose').textContent = 'Purpose: ' + c.purpose;
+            const typeLabel = ((callTypesInfo || {}).types || {})[c.campaign_type || 'custom'];
             document.getElementById('ccd-meta').textContent =
-                `Status: ${c.status} · Calls ${c.call_window_start}–${c.call_window_end} IST · ` +
-                `${c.max_attempts} attempt(s), retry after ${c.retry_gap_minutes} min` +
-                (c.followup_template ? ` · WhatsApp follow-up: ${c.followup_template}` : '');
+                `${typeLabel ? typeLabel.label + ' · ' : ''}Status: ${c.status} · Calls ${c.call_window_start}–${c.call_window_end} IST · ` +
+                `${c.max_parallel || 1} at a time, up to ${Math.round((c.max_call_seconds || 240) / 60)} min each · ` +
+                `${c.max_attempts} attempt(s), retry after ${c.retry_gap_minutes} min · opens in ${c.language || 'hindi'}` +
+                (c.followup_template ? ` · WhatsApp follow-up: ${c.followup_template}` : '') +
+                (c.followup_on ? ` (only: ${c.followup_on.split(',').map(o => OUTCOME_LABELS[o] || o).join(', ')})` : '');
             const errEl = document.getElementById('ccd-error');
             errEl.textContent = c.last_error || '';
             errEl.classList.toggle('hidden', !c.last_error);
@@ -2917,7 +3053,15 @@
             document.getElementById('ccd-handoff').textContent = s.handoff || 0;
             document.getElementById('ccd-noanswer').textContent = (s.no_answer || 0) + (s.busy || 0);
             document.getElementById('ccd-failed').textContent = s.failed || 0;
-            document.getElementById('ccd-pending').textContent = (s.pending || 0) + (s.dialing || 0) + (s.in_call || 0);
+            document.getElementById('ccd-pending').textContent = (s.pending || 0) + (s.dialing || 0) + (s.in_call || 0) + (s.callback || 0);
+            document.getElementById('ccd-reach').textContent = s.attempted
+                ? `Called ${s.attempted} · reached ${s.reached || 0} (${Math.round(100 * (s.reached || 0) / s.attempted)}%) · ` +
+                  `${s.minutes || 0} min talk time` + (s.callback ? ` · ${s.callback} callback(s) scheduled` : '') +
+                  (s.skipped ? ` · ${s.skipped} skipped` : '')
+                : '';
+            document.getElementById('ccd-outcomes').innerHTML = Object.entries(s.outcomes || {})
+                .sort((a, b) => b[1] - a[1])
+                .map(([o, n]) => `${outcomeBadge(o)} <span class="text-xs text-gray-600 -ml-1 mr-1">${n}</span>`).join('');
             const running = c.is_running;
             document.getElementById('ccd-start-btn').classList.toggle('hidden', running || !s.total);
             document.getElementById('ccd-start-btn').textContent = c.status === 'draft' ? 'Start Calling' : 'Resume Calling';
@@ -2926,19 +3070,24 @@
 
             const recipients = (await (await authFetch(`/api/call-campaigns/${id}/recipients?limit=500`)).json()).recipients || [];
             document.getElementById('ccd-recipients-body').innerHTML = recipients.map(r => {
-                const note = [r.handoff_requested ? 'wants a callback' : '', r.hangup_reason, r.error_message]
-                    .filter(Boolean).join(' · ');
+                const d = parseJsonObject(r.outcome_details);
+                const note = [
+                    r.status === 'callback' && r.next_attempt_at ? 'call back ' + formatTime(r.next_attempt_at) : '',
+                    d.interest, d.amount ? '₹' + d.amount : '', d.notes,
+                    r.handoff_requested && !r.outcome ? 'wants a callback' : '', r.hangup_reason, r.error_message,
+                ].filter(Boolean).join(' · ');
                 return `
                     <tr class="border-b">
                         <td class="px-3 py-1 font-mono">${escapeHtml(r.phone)}</td>
                         <td class="px-3 py-1">${escapeHtml(r.name || '-')}</td>
                         <td class="px-3 py-1">${callRecipientBadge(r.status)}</td>
+                        <td class="px-3 py-1">${outcomeBadge(r.outcome)}</td>
                         <td class="px-3 py-1">${r.attempts || 0}</td>
                         <td class="px-3 py-1 text-gray-500">${r.last_attempt_at ? formatTime(r.last_attempt_at) : '-'}</td>
                         <td class="px-3 py-1">${r.duration_seconds ? formatDuration(r.duration_seconds) : '-'}</td>
                         <td class="px-3 py-1 text-gray-500">${escapeHtml(note)}</td>
                     </tr>`;
-            }).join('') || '<tr><td colspan="7" class="px-3 py-4 text-center text-gray-400">No people yet. Upload a CSV or add from CRM.</td></tr>';
+            }).join('') || '<tr><td colspan="8" class="px-3 py-4 text-center text-gray-400">No people yet. Upload a CSV or add from CRM.</td></tr>';
 
             document.getElementById('call-campaign-detail-modal').classList.remove('hidden');
             // Live progress while calling
@@ -2967,7 +3116,7 @@
     }
 
     async function startCallCampaign() {
-        if (!currentCallCampaignId || !confirm('Start calling? The AI will phone each person one by one (uses VoiceLink balance).')) return;
+        if (!currentCallCampaignId || !confirm('Start calling? The AI will phone each person on the list (uses VoiceLink balance).')) return;
         try {
             await authFetch(`/api/call-campaigns/${currentCallCampaignId}/start`, { method: 'POST' });
             setTimeout(() => openCallCampaign(currentCallCampaignId), 500);
@@ -3012,14 +3161,19 @@
             const phoneIdx = headers.findIndex(h => ['phone', 'mobile', 'number', 'phone number', 'mobile number'].includes(h));
             if (phoneIdx === -1) { alert('CSV must have a "phone" column'); return; }
             const nameIdx = headers.indexOf('name');
+            // Every other column becomes a detail the AI can use about that person.
+            const extraCols = headers.map((h, i) => [h, i]).filter(([h, i]) => h && i !== phoneIdx && i !== nameIdx);
             callRecipientRecords = [];
             for (let i = 1; i < lines.length; i++) {
                 const cols = lines[i].split(',').map(c => c.trim().replace(/^"|"$/g, ''));
                 if (!cols[phoneIdx]) continue;
-                callRecipientRecords.push({ phone: cols[phoneIdx], name: nameIdx >= 0 ? (cols[nameIdx] || '') : '' });
+                const record = { phone: cols[phoneIdx], name: nameIdx >= 0 ? (cols[nameIdx] || '') : '' };
+                for (const [h, idx] of extraCols) if (cols[idx]) record[h] = cols[idx];
+                callRecipientRecords.push(record);
             }
             const preview = document.getElementById('ccd-upload-preview');
-            preview.textContent = `${callRecipientRecords.length} people found`;
+            preview.textContent = `${callRecipientRecords.length} people found` +
+                (extraCols.length ? ` · details for the AI: ${extraCols.map(([h]) => h).join(', ')}` : '');
             preview.classList.remove('hidden');
             document.getElementById('ccd-upload-confirm').disabled = !callRecipientRecords.length;
         };
@@ -3036,7 +3190,8 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ recipients: callRecipientRecords }),
             })).json();
-            resultEl.textContent = `Added: ${data.added}, Duplicates: ${data.duplicate}, Invalid: ${data.invalid}`;
+            resultEl.textContent = `Added: ${data.added}, Duplicates: ${data.duplicate}, Invalid: ${data.invalid}` +
+                (data.do_not_call ? `, On do-not-call list: ${data.do_not_call}` : '');
             resultEl.className = 'text-sm ml-2 text-green-600';
             openCallCampaign(currentCallCampaignId);
         } catch (e) {
@@ -3079,7 +3234,11 @@
         try {
             const results = (await (await authFetch(`/api/call-campaigns/${currentCallCampaignId}/results`)).json()).results || [];
             if (!results.length) { alert('No results to export'); return; }
-            const headers = ['phone', 'name', 'status', 'attempts', 'last_attempt_at', 'duration_seconds', 'handoff_requested', 'hangup_reason', 'error_message', 'call_id'];
+            const headers = ['phone', 'name', 'status', 'outcome', 'callback_at', 'interest', 'amount', 'notes',
+                'attempts', 'last_attempt_at', 'next_attempt_at', 'duration_seconds', 'handoff_requested',
+                'hangup_reason', 'error_message', 'call_id'];
+            // The person's own details from the uploaded CSV, as extra columns.
+            for (const r of results) for (const k of Object.keys(r)) if (k.startsWith('detail_') && !headers.includes(k)) headers.push(k);
             const csvCell = v => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
             const rows = [headers.join(',')].concat(results.map(r => headers.map(h => csvCell(r[h])).join(',')));
             const url = URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv' }));
@@ -3087,6 +3246,54 @@
             a.href = url; a.download = `call_campaign_${currentCallCampaignId.substring(0, 8)}.csv`; a.click();
             URL.revokeObjectURL(url);
         } catch (e) { if (e.message !== 'Unauthorized') alert('Export failed: ' + e.message); }
+    }
+
+    // Do-not-call list (AI Calls tab)
+    async function showDoNotCall() {
+        document.getElementById('dnc-phone').value = '';
+        document.getElementById('dnc-reason').value = '';
+        document.getElementById('dnc-modal').classList.remove('hidden');
+        await loadDoNotCall();
+    }
+
+    function closeDoNotCall() {
+        document.getElementById('dnc-modal').classList.add('hidden');
+    }
+
+    async function loadDoNotCall() {
+        try {
+            const numbers = (await (await authFetch('/api/do-not-call')).json()).numbers || [];
+            document.getElementById('dnc-body').innerHTML = numbers.map(n => `
+                <tr class="border-b">
+                    <td class="px-3 py-1 font-mono">${escapeHtml(n.phone)}</td>
+                    <td class="px-3 py-1 text-gray-600">${escapeHtml([n.reason, n.source].filter(Boolean).join(' · ') || '-')}</td>
+                    <td class="px-3 py-1 text-gray-500">${formatTime(n.created_at)}</td>
+                    <td class="px-3 py-1 text-right"><button data-phone="${escapeAttr(n.phone)}" onclick="removeDoNotCall(this)" class="text-xs text-red-600 hover:underline">Remove</button></td>
+                </tr>`).join('') || '<tr><td colspan="4" class="px-3 py-4 text-center text-gray-400">The list is empty</td></tr>';
+        } catch (e) { if (e.message !== 'Unauthorized') alert('Failed to load the list: ' + e.message); }
+    }
+
+    async function addDoNotCall() {
+        const phone = document.getElementById('dnc-phone').value.trim();
+        if (!phone) return;
+        try {
+            await authFetch('/api/do-not-call', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ phone, reason: document.getElementById('dnc-reason').value.trim() }),
+            });
+            document.getElementById('dnc-phone').value = '';
+            document.getElementById('dnc-reason').value = '';
+            loadDoNotCall();
+        } catch (e) { if (e.message !== 'Unauthorized') alert('Failed: ' + e.message); }
+    }
+
+    async function removeDoNotCall(btn) {
+        if (!confirm(`Allow AI calls to ${btn.dataset.phone} again?`)) return;
+        try {
+            await authFetch(`/api/do-not-call/${encodeURIComponent(btn.dataset.phone)}`, { method: 'DELETE' });
+            loadDoNotCall();
+        } catch (e) { if (e.message !== 'Unauthorized') alert('Failed: ' + e.message); }
     }
 
     // One-off AI call to a single contact (Contacts tab "AI Call" button)
