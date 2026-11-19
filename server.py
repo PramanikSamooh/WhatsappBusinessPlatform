@@ -94,16 +94,22 @@ from campaign_db import (
 from campaign_runner import is_campaign_running, request_pause, run_campaign
 from call_campaign_db import (
     add_call_recipients,
+    add_do_not_call,
     create_call_campaign,
     delete_call_campaign,
     export_call_campaign_results,
     get_call_campaign,
     get_call_recipient_stats,
+    is_do_not_call,
     list_call_campaigns,
     list_call_recipients,
+    list_do_not_call,
+    normalize_indian_phone,
+    remove_do_not_call,
     reset_interrupted_recipients,
     update_call_campaign,
 )
+from call_scripts import CAMPAIGN_TYPES, LANGUAGES, OUTCOMES
 from db import (
     close_stale_active_calls,
     complete_call_record,
@@ -763,6 +769,15 @@ async def voicelink_place_call(request: Request):
     to = str(body.get("to") or "").strip()
     if not to:
         raise HTTPException(status_code=400, detail="'to' is required")
+    if await is_do_not_call(to):
+        raise HTTPException(status_code=403, detail="This number is on the do-not-call list")
+    if call_campaign_runner.OUTBOUND_ALLOWED_TAG and not await call_campaign_runner.has_allowed_tag(
+        normalize_indian_phone(to)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Test mode: only contacts tagged '{call_campaign_runner.OUTBOUND_ALLOWED_TAG}' can be called",
+        )
     extra = body.get("custom_parameters") or {}
     if not isinstance(extra, dict):
         raise HTTPException(status_code=400, detail="'custom_parameters' must be an object")
@@ -799,7 +814,22 @@ def _call_campaign_fields(body: dict, partial: bool) -> dict:
     for key in ("name", "purpose", "brief", "followup_template"):
         if key in body:
             fields[key] = str(body.get(key) or "").strip()
-    for key, lo, hi in (("max_attempts", 1, 5), ("retry_gap_minutes", 5, 24 * 60)):
+    if "campaign_type" in body:
+        if body["campaign_type"] not in CAMPAIGN_TYPES:
+            raise HTTPException(status_code=400, detail=f"campaign_type must be one of {list(CAMPAIGN_TYPES)}")
+        fields["campaign_type"] = body["campaign_type"]
+    if "language" in body:
+        if body["language"] not in LANGUAGES:
+            raise HTTPException(status_code=400, detail=f"language must be one of {list(LANGUAGES)}")
+        fields["language"] = body["language"]
+    if "followup_on" in body:
+        chosen = [o.strip() for o in str(body.get("followup_on") or "").split(",") if o.strip()]
+        unknown = [o for o in chosen if o not in OUTCOMES]
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"Unknown outcomes in followup_on: {unknown}")
+        fields["followup_on"] = ",".join(chosen)
+    for key, lo, hi in (("max_attempts", 1, 5), ("retry_gap_minutes", 5, 24 * 60),
+                        ("max_parallel", 1, 50), ("max_call_seconds", 60, 15 * 60)):
         if key in body:
             try:
                 value = int(body[key])
@@ -833,6 +863,45 @@ async def api_list_call_campaigns(status: str = "", limit: int = 100):
     return {"campaigns": await list_call_campaigns(limit=limit, status=status)}
 
 
+@app.get("/api/call-campaigns/types", dependencies=[Depends(require_auth)])
+async def api_call_campaign_types():
+    """Campaign types with their starter purpose and brief, outcomes, languages and settings."""
+    return {
+        "types": {
+            key: {"label": t["label"], "purpose": t["purpose"], "brief": t["brief"], "outcomes": list(t["outcomes"])}
+            for key, t in CAMPAIGN_TYPES.items()
+        },
+        "outcomes": OUTCOMES,
+        "languages": list(LANGUAGES),
+        "channels": call_campaign_runner.MAX_CONCURRENT_CALLS,
+        "test_mode_tag": call_campaign_runner.OUTBOUND_ALLOWED_TAG,
+    }
+
+
+@app.get("/api/do-not-call", dependencies=[Depends(require_auth)])
+async def api_list_do_not_call():
+    return {"numbers": await list_do_not_call()}
+
+
+@app.post("/api/do-not-call", dependencies=[Depends(require_auth_csrf)])
+async def api_add_do_not_call(request: Request):
+    """Body: { "phone": "9812345678", "reason": "asked on WhatsApp" }"""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    if not await add_do_not_call(str(body.get("phone") or ""), str(body.get("reason") or ""), "dashboard"):
+        raise HTTPException(status_code=400, detail="Not a valid Indian phone number")
+    return {"success": True}
+
+
+@app.delete("/api/do-not-call/{phone}", dependencies=[Depends(require_auth_csrf)])
+async def api_remove_do_not_call(phone: str):
+    if not await remove_do_not_call(phone):
+        raise HTTPException(status_code=404, detail="Number is not on the list")
+    return {"success": True}
+
+
 @app.post("/api/call-campaigns", dependencies=[Depends(require_auth_csrf)])
 async def api_create_call_campaign(request: Request):
     """Create an AI call campaign (draft).
@@ -842,8 +911,13 @@ async def api_create_call_campaign(request: Request):
         "purpose": "invite them to the alumni meet on 15 Nov",   # what the AI calls about
         "brief": "Date, venue, agenda, how to register ...",      # details the AI can use
         "followup_template": "alumni_meet_details",               # optional WhatsApp template
+        "followup_on": "interested,callback",                     # optional: only these outcomes
         "max_attempts": 2, "retry_gap_minutes": 60,
-        "call_window_start": "10:00", "call_window_end": "19:00"  # IST
+        "call_window_start": "10:00", "call_window_end": "19:00", # IST
+        "campaign_type": "lead",           # custom | birthday | lead | donation
+        "language": "hindi",               # hindi | english | hinglish (how the AI opens)
+        "max_parallel": 3,                 # calls at once (capped by the channels owned)
+        "max_call_seconds": 240
     }
     """
     try:
@@ -888,7 +962,10 @@ async def api_delete_call_campaign(campaign_id: str):
 
 @app.post("/api/call-campaigns/{campaign_id}/recipients", dependencies=[Depends(require_auth_csrf)])
 async def api_add_call_recipients(campaign_id: str, request: Request):
-    """Body: { "recipients": [ {"phone": "9812345678", "name": "Asha"}, ... ] }"""
+    """Body: { "recipients": [ {"phone": "9812345678", "name": "Asha", "course": "CFA"}, ... ] }
+
+    Keys other than phone and name are the person's details, which the AI can use on the call.
+    """
     await _get_call_campaign_or_404(campaign_id)
     try:
         body = await request.json()
@@ -922,7 +999,7 @@ async def api_list_call_recipients(campaign_id: str, limit: int = 200, offset: i
 
 @app.post("/api/call-campaigns/{campaign_id}/start", dependencies=[Depends(require_auth_csrf)])
 async def api_start_call_campaign(campaign_id: str):
-    """Start or resume calling. Calls go out one at a time, within call hours."""
+    """Start or resume calling: up to max_parallel calls at once, within call hours."""
     if not voicelink_client.is_enabled() or not voicelink_client.DID_NUMBER:
         raise HTTPException(status_code=503, detail="VoiceLink calling is not configured")
     campaign = await _get_call_campaign_or_404(campaign_id)
