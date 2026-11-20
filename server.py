@@ -14,6 +14,7 @@ and posts call/chat summaries back to n8n for automation.
 
 import argparse
 import asyncio
+import hashlib
 import hmac
 import json
 import os
@@ -1358,6 +1359,20 @@ async def handle_text_webhook(request: Request, background_tasks: BackgroundTask
 # --- Unified WhatsApp Webhook (replaces separate call/text endpoints) ---
 
 
+def _valid_meta_signature(body: bytes, signature: str) -> bool:
+    """True if Meta signed this body with our app secret (X-Hub-Signature-256)."""
+    if not WHATSAPP_APP_SECRET or not signature.startswith("sha256="):
+        return False
+    expected = hmac.new(WHATSAPP_APP_SECRET.encode(), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature[len("sha256="):])
+
+
+@app.get("/webhook/whatsapp")
+async def verify_unified_webhook(request: Request):
+    """Meta's Callback URL verification, so Meta can post to /webhook/whatsapp directly (no relay)."""
+    return await verify_webhook(request)
+
+
 @app.post("/webhook/whatsapp")
 async def handle_unified_webhook(request: Request, background_tasks: BackgroundTasks):
     """Unified webhook for ALL WhatsApp events from n8n.
@@ -1372,11 +1387,20 @@ async def handle_unified_webhook(request: Request, background_tasks: BackgroundT
 
     Validates WEBHOOK_SECRET if configured.
     """
-    # Validate webhook secret if configured
+    # Validate webhook secret if configured: a relay (n8n) sends it as a header or
+    # ?secret=; Meta posting here directly is accepted on its app-secret signature
+    # or the ?secret= kept in the Callback URL.
     if WEBHOOK_SECRET:
         header_secret = request.headers.get("X-Webhook-Secret", "")
         query_secret = request.query_params.get("secret", "")
-        if not (secrets.compare_digest(header_secret, WEBHOOK_SECRET) or secrets.compare_digest(query_secret, WEBHOOK_SECRET)):
+        signed_by_meta = _valid_meta_signature(
+            await request.body(), request.headers.get("X-Hub-Signature-256", "")
+        )
+        if not (
+            secrets.compare_digest(header_secret, WEBHOOK_SECRET)
+            or secrets.compare_digest(query_secret, WEBHOOK_SECRET)
+            or signed_by_meta
+        ):
             logger.warning("Unified webhook rejected: invalid secret")
             raise HTTPException(status_code=403, detail="Invalid webhook secret")
 
