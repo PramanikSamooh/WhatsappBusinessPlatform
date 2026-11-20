@@ -129,6 +129,16 @@ Other behaviour:
   banner on the AI Calls page shows when test mode is on. Tag the members who agreed to test in the
   Contacts tab.
 
+### Misuse protection (all AI calls)
+
+On every AI call (WhatsApp and phone, incoming and outgoing) the AI only helps with the business.
+If a caller asks for something unrelated (a joke, a story, writing an email or essay, homework,
+chatting to pass time), the AI reminds them once, politely, what it can help with. If they keep at
+it, or are abusive or clearly wasting the line, it says one short polite closing line and hangs up.
+The call is saved with the status **misuse**, no WhatsApp follow-up is sent, and the number goes on
+the **Misuse list** (Calls tab). AI calls from numbers on that list are not answered until you
+remove them. One off-topic remark from a genuine caller is not misuse.
+
 ### Staff phone (call clients yourself)
 
 The **Phone** tab (bottom bar on mobile) lets staff call any number from the VoiceLink number,

@@ -20,6 +20,7 @@
         .badge-handoff { background: #fef3c7; color: #92400e; }
         .badge-resolved { background: #e0e7ff; color: #3730a3; }
         .badge-expired { background: #f3f4f6; color: #6b7280; }
+        .badge-misuse { background: #fee2e2; color: #b91c1c; }
         .badge-new { background: #dbeafe; color: #1e40af; }
         .badge-contacted { background: #fef3c7; color: #92400e; }
         .badge-interested { background: #fef9c3; color: #854d0e; }
@@ -174,6 +175,7 @@
         <div id="panel-calls" class="max-w-7xl mx-auto px-4 mt-3 main-content-pad">
             <div class="flex items-center gap-2 mb-2">
                 <button id="calls-bulk-delete-btn" onclick="bulkDeleteCalls()" class="hidden text-xs bg-red-100 text-red-700 px-3 py-1.5 rounded hover:bg-red-200">Delete Selected</button>
+                <button onclick="showMisuseList()" class="ml-auto text-xs bg-gray-200 text-gray-700 px-3 py-1.5 rounded hover:bg-gray-300" title="Callers the AI ended for misuse; their AI calls are not answered">Misuse list</button>
             </div>
             <div class="bg-white rounded-lg shadow-sm border overflow-x-auto desktop-table">
                 <table class="w-full text-sm">
@@ -766,6 +768,33 @@
                         <tbody id="cd-recipients-body"></tbody>
                     </table>
                 </div>
+            </div>
+        </div>
+
+        <!-- Misuse list Modal -->
+        <div id="misuse-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+            <div class="bg-white rounded-lg shadow-xl p-6 w-full max-w-xl mx-4 max-h-[90vh] overflow-y-auto modal-content">
+                <div class="flex items-center justify-between mb-2">
+                    <h3 class="text-lg font-bold text-gray-900">Misuse list</h3>
+                    <button onclick="closeMisuseList()" class="text-gray-400 hover:text-gray-600 text-xl">&times;</button>
+                </div>
+                <p class="text-xs text-gray-500 mb-3">The AI ends a call politely when a caller keeps asking for unrelated things (jokes, writing emails, chatting) after one reminder, or is abusive. Their number goes on this list, and AI calls from it (WhatsApp and phone) are not answered until you remove it.</p>
+                <div class="flex flex-wrap gap-2 mb-3">
+                    <input id="misuse-phone" type="text" placeholder="Phone number" class="text-sm border rounded px-2 py-1 w-40">
+                    <input id="misuse-reason" type="text" placeholder="Reason (optional)" class="text-sm border rounded px-2 py-1 flex-1">
+                    <button onclick="addMisuse()" class="text-sm bg-red-500 text-white px-3 py-1 rounded hover:bg-red-600">Add</button>
+                </div>
+                <table class="w-full text-xs">
+                    <thead class="bg-gray-50 border-b">
+                        <tr>
+                            <th class="text-left px-3 py-1 font-medium text-gray-600">Phone</th>
+                            <th class="text-left px-3 py-1 font-medium text-gray-600">Reason</th>
+                            <th class="text-left px-3 py-1 font-medium text-gray-600">Added</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody id="misuse-body"></tbody>
+                </table>
             </div>
         </div>
 
@@ -1463,7 +1492,7 @@
     // --- Helpers ---
 
     function statusBadge(status) {
-        const cls = { 'completed': 'badge-completed', 'active': 'badge-active', 'handoff_pending': 'badge-handoff', 'resolved': 'badge-resolved', 'expired': 'badge-expired' }[status] || 'badge-completed';
+        const cls = { 'completed': 'badge-completed', 'active': 'badge-active', 'handoff_pending': 'badge-handoff', 'resolved': 'badge-resolved', 'expired': 'badge-expired', 'misuse': 'badge-misuse' }[status] || 'badge-completed';
         return `<span class="badge ${cls}">${(status || 'unknown').replace('_', ' ')}</span>`;
     }
 
@@ -3277,6 +3306,54 @@
             a.href = url; a.download = `call_campaign_${currentCallCampaignId.substring(0, 8)}.csv`; a.click();
             URL.revokeObjectURL(url);
         } catch (e) { if (e.message !== 'Unauthorized') alert('Export failed: ' + e.message); }
+    }
+
+    // Misuse list (Calls tab)
+    async function showMisuseList() {
+        document.getElementById('misuse-phone').value = '';
+        document.getElementById('misuse-reason').value = '';
+        document.getElementById('misuse-modal').classList.remove('hidden');
+        await loadMisuseList();
+    }
+
+    function closeMisuseList() {
+        document.getElementById('misuse-modal').classList.add('hidden');
+    }
+
+    async function loadMisuseList() {
+        try {
+            const numbers = (await (await authFetch('/api/misuse-list')).json()).numbers || [];
+            document.getElementById('misuse-body').innerHTML = numbers.map(n => `
+                <tr class="border-b">
+                    <td class="px-3 py-1 font-mono">${escapeHtml(n.phone)}</td>
+                    <td class="px-3 py-1 text-gray-600">${escapeHtml([n.reason, n.source].filter(Boolean).join(' · ') || '-')}</td>
+                    <td class="px-3 py-1 text-gray-500">${formatTime(n.created_at)}</td>
+                    <td class="px-3 py-1 text-right"><button data-phone="${escapeAttr(n.phone)}" onclick="removeMisuse(this)" class="text-xs text-red-600 hover:underline">Remove</button></td>
+                </tr>`).join('') || '<tr><td colspan="4" class="px-3 py-4 text-center text-gray-400">The list is empty</td></tr>';
+        } catch (e) { if (e.message !== 'Unauthorized') alert('Failed to load the list: ' + e.message); }
+    }
+
+    async function addMisuse() {
+        const phone = document.getElementById('misuse-phone').value.trim();
+        if (!phone) return;
+        try {
+            await authFetch('/api/misuse-list', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ phone, reason: document.getElementById('misuse-reason').value.trim() }),
+            });
+            document.getElementById('misuse-phone').value = '';
+            document.getElementById('misuse-reason').value = '';
+            loadMisuseList();
+        } catch (e) { if (e.message !== 'Unauthorized') alert('Failed: ' + e.message); }
+    }
+
+    async function removeMisuse(btn) {
+        if (!confirm(`Let ${btn.dataset.phone} reach the AI again?`)) return;
+        try {
+            await authFetch(`/api/misuse-list/${encodeURIComponent(btn.dataset.phone)}`, { method: 'DELETE' });
+            loadMisuseList();
+        } catch (e) { if (e.message !== 'Unauthorized') alert('Failed: ' + e.message); }
     }
 
     // Do-not-call list (AI Calls tab)

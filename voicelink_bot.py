@@ -72,6 +72,7 @@ from contacts_db import get_or_create_contact, is_blocked
 from db import complete_call_record, create_call_record
 from hooks import send_call_summary
 from knowledge import load_knowledge, load_prompt
+from misuse import MISUSE_RULE, add_to_misuse_list, flag_misuse_function, is_on_misuse_list
 from utils import detect_handoff, extract_topics, generate_id
 from whatsapp_messaging import send_followup_message, send_whatsapp_template
 
@@ -203,7 +204,10 @@ def _build_system_prompt(
         # Campaign-specific details (event info, FAQs) — kept out of the shared
         # knowledge base so each campaign can carry its own.
         prompt += f"\n\nCALL BRIEF (details for this call; use them to answer questions):\n{brief}"
-    return prompt + (_TRANSFER_RULE if _TRANSFER_NUMBER else "") + call_handling
+    return (
+        prompt + (_TRANSFER_RULE if _TRANSFER_NUMBER else "") + call_handling
+        + MISUSE_RULE.format(business=_BUSINESS_SHORT or _BUSINESS_NAME)
+    )
 
 
 def _json_dict(value) -> dict:
@@ -301,6 +305,10 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
         logger.info(f"Call {call_id}: BLOCKED caller {caller_phone}, closing stream")
         await websocket.close()
         return
+    if not outbound and caller_phone and await is_on_misuse_list(caller_phone):
+        logger.info(f"Call {call_id}: {caller_phone} is on the misuse list, closing stream")
+        await websocket.close()
+        return
 
     knowledge_context = load_knowledge()
 
@@ -351,7 +359,7 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
         )
     else:
         kickoff = f"A customer is calling {_BUSINESS_SHORT or _BUSINESS_NAME}. Greet them briefly."
-    tools = [_end_call_function] + ([_transfer_call_function] if _TRANSFER_NUMBER else [])
+    tools = [_end_call_function, flag_misuse_function] + ([_transfer_call_function] if _TRANSFER_NUMBER else [])
     if campaign_type is not None:
         tools.append(outcome_function(campaign_type))
     context = LLMContext(
@@ -391,6 +399,7 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
         "outcome": "",          # set by the record_outcome tool
         "outcome_details": {},
         "silences": 0,          # idle timeouts since the person last spoke
+        "misuse": "",           # reason, if the AI ended the call for misuse
     }
 
     try:
@@ -458,10 +467,18 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
                 topics=json.dumps(topics, ensure_ascii=False),
                 transferred_to=state["transferred_to"],
                 # A completed transfer already reached a human; only flag callbacks.
-                status="handoff_pending" if handoff_requested and not state["transferred_to"] else "completed",
+                status=(
+                    "misuse" if state["misuse"]
+                    else "handoff_pending" if handoff_requested and not state["transferred_to"] else "completed"
+                ),
             )
         except Exception as e:
             logger.error(f"Call {call_id}: CRITICAL — failed to update DB record: {e}", exc_info=True)
+        if state["misuse"] and caller_phone:
+            try:
+                await add_to_misuse_list(caller_phone, state["misuse"], f"phone call ({direction})", call_id)
+            except Exception as e:
+                logger.error(f"Call {call_id}: Failed to add to misuse list: {e}")
 
         outcome = ""
         if recipient_id:
@@ -469,6 +486,8 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
             outcome = state["outcome"] or (
                 ("callback" if handoff_requested else "other") if spoke else "no_response"
             )
+            if state["misuse"] and not state["outcome_details"].get("notes"):
+                state["outcome_details"]["notes"] = f"ended for misuse: {state['misuse']}"
             try:
                 await _save_campaign_outcome(
                     recipient_id, campaign or {}, outcome, state["outcome_details"],
@@ -487,6 +506,7 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
         followup_on = [o.strip() for o in ((campaign or {}).get("followup_on") or "").split(",") if o.strip()]
         wants_followup = (
             spoke  # nobody spoke = no answer / instant hang-up
+            and not state["misuse"]
             and outcome not in NO_FOLLOWUP_OUTCOMES
             and (not outcome or not followup_on or outcome in followup_on)
         )
@@ -572,7 +592,13 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
         logger.info(f"Call {call_id}: sending VoiceLink transfer {message}")
         await task.queue_frame(OutputTransportMessageUrgentFrame(message=message))
 
+    async def handle_flag_misuse(fn: FunctionCallParams):
+        state["misuse"] = str((fn.arguments or {}).get("reason") or "misuse")[:300]
+        logger.info(f"Call {call_id}: misuse flagged — {state['misuse']}")
+        await fn.result_callback({"status": "recorded", "instruction": "Now call end_call."})
+
     llm.register_function("end_call", handle_end_call)
+    llm.register_function("flag_misuse", handle_flag_misuse)
     if _TRANSFER_NUMBER:
         llm.register_function("transfer_call", handle_transfer_call)
     if campaign_type is not None:
