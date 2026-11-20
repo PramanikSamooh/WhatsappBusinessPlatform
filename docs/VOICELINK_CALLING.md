@@ -129,6 +129,29 @@ Other behaviour:
   banner on the AI Calls page shows when test mode is on. Tag the members who agreed to test in the
   Contacts tab.
 
+### Background noise and nearby voices
+
+`VOICE_NOISE_FILTER` cleans the caller's audio before the AI hears it, on every AI call:
+
+| Setting | Removes | Cost |
+|---|---|---|
+| `none` (default) | nothing | - |
+| `rnnoise` | steady noise: fans, traffic, hum, hiss. Other people's voices stay | free |
+| `voicefocus` | noise **and nearby voices**: keeps only the main speaker (ai-coustics Quail Voice Focus, model `AIC_MODEL_ID`) | paid; `AIC_SDK_LICENSE` from developers.ai-coustics.io |
+
+A missing or wrong key is logged and the call goes ahead without the filter. Staff phone calls
+aren't affected (the browser already suppresses noise on the staff side).
+
+### Misuse protection (all AI calls)
+
+On every AI call (WhatsApp and phone, incoming and outgoing) the AI only helps with the business.
+If a caller asks for something unrelated (a joke, a story, writing an email or essay, homework,
+chatting to pass time), the AI reminds them once, politely, what it can help with. If they keep at
+it, or are abusive or clearly wasting the line, it says one short polite closing line and hangs up.
+The call is saved with the status **misuse**, no WhatsApp follow-up is sent, and the number goes on
+the **Misuse list** (Calls tab). AI calls from numbers on that list are not answered until you
+remove them. One off-topic remark from a genuine caller is not misuse.
+
 ### Staff phone (call clients yourself)
 
 The **Phone** tab (bottom bar on mobile) lets staff call any number from the VoiceLink number,

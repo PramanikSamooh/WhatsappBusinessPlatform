@@ -58,6 +58,7 @@ from contacts_db import get_or_create_contact, is_blocked
 from db import complete_call_record, create_call_record
 from hooks import send_call_summary
 from knowledge import load_prompt
+from misuse import MISUSE_RULE, add_to_misuse_list, flag_misuse_function, is_on_misuse_list
 from utils import detect_handoff, extract_topics, generate_id
 from whatsapp_messaging import send_followup_message
 
@@ -217,6 +218,9 @@ SPOKEN OUTPUT (your words are read aloud by a text-to-speech voice):
 """
 
 logger.info(
+    f"NOISE FILTER → {os.getenv('VOICE_NOISE_FILTER', 'none').lower()}"
+)
+logger.info(
     f"VOICE ENGINE → {VOICE_ENGINE}"
     + (
         f" (stt={_SARVAM_STT_MODEL}, llm={_SARVAM_LLM_MODEL}, tts={_SARVAM_TTS_MODEL}, "
@@ -224,6 +228,37 @@ logger.info(
         if VOICE_ENGINE == "sarvam" else ""
     )
 )
+
+
+# --- Caller-side noise filter (applied to incoming audio on every AI call) ---
+# "none" (default) | "rnnoise": free, removes steady noise (fans, traffic, hum)
+# but keeps every voice | "voicefocus": ai-coustics Quail Voice Focus, keeps
+# only the main speaker and removes nearby voices too (needs AIC_SDK_LICENSE).
+_NOISE_FILTER = os.getenv("VOICE_NOISE_FILTER", "none").lower()
+_AIC_MODEL_ID = os.getenv("AIC_MODEL_ID", "quail-vf-2.3-l-16khz")
+
+
+def build_noise_filter():
+    """A fresh input filter for one call per VOICE_NOISE_FILTER, or None.
+
+    A misconfigured filter is logged and skipped rather than failing the call.
+    """
+    try:
+        if _NOISE_FILTER == "rnnoise":
+            from pipecat.audio.filters.rnnoise_filter import RNNoiseFilter
+
+            return RNNoiseFilter()
+        if _NOISE_FILTER == "voicefocus":
+            license_key = os.getenv("AIC_SDK_LICENSE", "")
+            if not license_key:
+                logger.error("VOICE_NOISE_FILTER=voicefocus needs AIC_SDK_LICENSE; calls run without a filter")
+                return None
+            from pipecat.audio.filters.aic_filter import AICFilter
+
+            return AICFilter(license_key=license_key, model_id=_AIC_MODEL_ID)
+    except Exception as e:
+        logger.error(f"Noise filter '{_NOISE_FILTER}' unavailable, calls run without it: {e}")
+    return None
 
 
 def build_voice_services(system_instruction: str, greet_on_connect: bool = True):
@@ -321,7 +356,7 @@ _end_call_function = FunctionSchema(
     },
     required=["reason"],
 )
-_tools = ToolsSchema(standard_tools=[_end_call_function])
+_tools = ToolsSchema(standard_tools=[_end_call_function, flag_misuse_function])
 
 
 def save_recording(call_id: str, audio: bytes, sample_rate: int, num_channels: int):
@@ -380,7 +415,7 @@ async def run_bot(
         business_name=business_label,
         business_short=_BUSINESS_SHORT or _BUSINESS_NAME,
         business_location=business_location,
-    )
+    ) + MISUSE_RULE.format(business=_BUSINESS_SHORT or _BUSINESS_NAME)
 
     transport = SmallWebRTCTransport(
         webrtc_connection=webrtc_connection,
@@ -388,6 +423,7 @@ async def run_bot(
             audio_in_enabled=True,
             audio_out_enabled=True,
             audio_out_10ms_chunks=2,
+            audio_in_filter=build_noise_filter(),  # VOICE_NOISE_FILTER (none by default)
         ),
     )
 
@@ -509,9 +545,14 @@ async def run_bot(
                 handoff_requested=1 if handoff_requested else 0,
                 handoff_reason=handoff_reason,
                 topics=json.dumps(topics, ensure_ascii=False),
-                status="handoff_pending" if handoff_requested else "completed",
+                status=(
+                    "misuse" if call_metadata.get("misuse")
+                    else "handoff_pending" if handoff_requested else "completed"
+                ),
             )
             logger.info(f"Call {call_id}: DB record updated")
+            if call_metadata.get("misuse") and caller_phone:
+                await add_to_misuse_list(caller_phone, call_metadata["misuse"], "WhatsApp call", call_id)
 
         except Exception as e:
             logger.error(f"Call {call_id}: CRITICAL — finalize_call failed: {e}", exc_info=True)
@@ -530,8 +571,8 @@ async def run_bot(
             except Exception:
                 pass
 
-        # Post-call actions (non-critical)
-        if caller_phone:
+        # Post-call actions (non-critical); none for a caller ended for misuse
+        if caller_phone and not call_metadata.get("misuse"):
             try:
                 await send_followup_message(
                     caller_phone, caller_name, handoff_requested,
@@ -576,6 +617,14 @@ async def run_bot(
 
     llm.register_function("end_call", handle_end_call)
 
+    async def handle_flag_misuse(params: FunctionCallParams):
+        reason = str(params.arguments.get("reason") or "misuse")[:300]
+        logger.info(f"Call {call_id}: misuse flagged — {reason}")
+        call_metadata["misuse"] = reason
+        await params.result_callback({"status": "recorded", "instruction": "Now call end_call."})
+
+    llm.register_function("flag_misuse", handle_flag_misuse)
+
     # Call session state
     recording_filename = f"{call_id}.wav"
     recording_rel_path = f"recordings/{recording_filename}"
@@ -604,6 +653,11 @@ async def run_bot(
                 if await is_blocked(caller_phone):
                     logger.info(f"Call {call_id}: BLOCKED caller {caller_phone}, disconnecting")
                     call_metadata["blocked"] = True
+                    await task.queue_frame(EndFrame())
+                    return
+                if await is_on_misuse_list(caller_phone):
+                    logger.info(f"Call {call_id}: {caller_phone} is on the misuse list, disconnecting")
+                    call_metadata["blocked"] = True  # not saved, no follow-up
                     await task.queue_frame(EndFrame())
                     return
             except Exception as e:

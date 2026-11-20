@@ -51,6 +51,7 @@ from voicelink.webhooks import parse_webhook
 
 import call_campaign_runner
 import staff_phone
+from misuse import add_to_misuse_list, list_misuse, remove_from_misuse_list
 import media_storage
 import voicelink_client
 from bot import run_bot
@@ -1089,6 +1090,31 @@ async def api_call_campaign_types():
         "channels": call_campaign_runner.MAX_CONCURRENT_CALLS,
         "test_mode_tag": call_campaign_runner.OUTBOUND_ALLOWED_TAG,
     }
+
+
+@app.get("/api/misuse-list", dependencies=[Depends(require_auth)])
+async def api_list_misuse():
+    """Callers whose AI calls are ignored after the AI ended a call for misuse (see misuse.py)."""
+    return {"numbers": await list_misuse()}
+
+
+@app.post("/api/misuse-list", dependencies=[Depends(require_auth_csrf)])
+async def api_add_misuse(request: Request):
+    """Body: { "phone": "9812345678", "reason": "prank calls" }"""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    if not await add_to_misuse_list(str(body.get("phone") or ""), str(body.get("reason") or ""), "dashboard"):
+        raise HTTPException(status_code=400, detail="Enter a phone number")
+    return {"success": True}
+
+
+@app.delete("/api/misuse-list/{phone}", dependencies=[Depends(require_auth_csrf)])
+async def api_remove_misuse(phone: str):
+    if not await remove_from_misuse_list(phone):
+        raise HTTPException(status_code=404, detail="Number is not on the list")
+    return {"success": True}
 
 
 @app.get("/api/do-not-call", dependencies=[Depends(require_auth)])

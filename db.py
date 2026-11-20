@@ -81,6 +81,8 @@ async def init_db():
     # Initialize AI call campaign tables (VoiceLink outbound)
     from call_campaign_db import init_call_campaign_tables
     await init_call_campaign_tables()
+    from misuse import init_misuse_table
+    await init_misuse_table()
 
     # Initialize orders table
     from orders_db import init_orders_table
