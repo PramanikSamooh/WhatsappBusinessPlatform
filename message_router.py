@@ -69,9 +69,6 @@ async def route_webhook(body: dict, knowledge_context: str) -> dict:
             # --- Delivery / read status updates ---
             statuses = value.get("statuses", [])
             if statuses and not value.get("messages"):
-                # Chatwoot needs these too (sent/delivered/read ticks on its own
-                # messages) now that Meta posts to this app instead of an n8n relay.
-                forward_incoming_to_chatwoot_bg(body)
                 await _handle_statuses(statuses)
                 return {"action": "status_update", "count": len(statuses)}
 
