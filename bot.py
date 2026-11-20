@@ -218,6 +218,9 @@ SPOKEN OUTPUT (your words are read aloud by a text-to-speech voice):
 """
 
 logger.info(
+    f"NOISE FILTER → {os.getenv('VOICE_NOISE_FILTER', 'none').lower()}"
+)
+logger.info(
     f"VOICE ENGINE → {VOICE_ENGINE}"
     + (
         f" (stt={_SARVAM_STT_MODEL}, llm={_SARVAM_LLM_MODEL}, tts={_SARVAM_TTS_MODEL}, "
@@ -225,6 +228,37 @@ logger.info(
         if VOICE_ENGINE == "sarvam" else ""
     )
 )
+
+
+# --- Caller-side noise filter (applied to incoming audio on every AI call) ---
+# "none" (default) | "rnnoise": free, removes steady noise (fans, traffic, hum)
+# but keeps every voice | "voicefocus": ai-coustics Quail Voice Focus, keeps
+# only the main speaker and removes nearby voices too (needs AIC_SDK_LICENSE).
+_NOISE_FILTER = os.getenv("VOICE_NOISE_FILTER", "none").lower()
+_AIC_MODEL_ID = os.getenv("AIC_MODEL_ID", "quail-vf-2.3-l-16khz")
+
+
+def build_noise_filter():
+    """A fresh input filter for one call per VOICE_NOISE_FILTER, or None.
+
+    A misconfigured filter is logged and skipped rather than failing the call.
+    """
+    try:
+        if _NOISE_FILTER == "rnnoise":
+            from pipecat.audio.filters.rnnoise_filter import RNNoiseFilter
+
+            return RNNoiseFilter()
+        if _NOISE_FILTER == "voicefocus":
+            license_key = os.getenv("AIC_SDK_LICENSE", "")
+            if not license_key:
+                logger.error("VOICE_NOISE_FILTER=voicefocus needs AIC_SDK_LICENSE; calls run without a filter")
+                return None
+            from pipecat.audio.filters.aic_filter import AICFilter
+
+            return AICFilter(license_key=license_key, model_id=_AIC_MODEL_ID)
+    except Exception as e:
+        logger.error(f"Noise filter '{_NOISE_FILTER}' unavailable, calls run without it: {e}")
+    return None
 
 
 def build_voice_services(system_instruction: str, greet_on_connect: bool = True):
@@ -389,6 +423,7 @@ async def run_bot(
             audio_in_enabled=True,
             audio_out_enabled=True,
             audio_out_10ms_chunks=2,
+            audio_in_filter=build_noise_filter(),  # VOICE_NOISE_FILTER (none by default)
         ),
     )
 

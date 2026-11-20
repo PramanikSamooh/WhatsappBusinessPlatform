@@ -50,6 +50,7 @@ import media_storage
 from bot import (
     _DEFAULT_VOICE_PROMPT,
     _end_call_function,
+    build_noise_filter,
     build_voice_services,
     save_recording,
 )
@@ -327,6 +328,7 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
             audio_out_10ms_chunks=2,
             add_wav_header=False,
             serializer=serializer,
+            audio_in_filter=build_noise_filter(),  # VOICE_NOISE_FILTER (none by default)
         ),
     )
 
