@@ -113,6 +113,9 @@ async def _run_migrations(db_path):
         ("calls", "voicelink_recording_url", "TEXT DEFAULT ''"),
         ("calls", "hangup_reason", "TEXT DEFAULT ''"),
         ("calls", "transferred_to", "TEXT DEFAULT ''"),
+        # Calls made by a person from the dashboard phone ('' = the AI handled it)
+        ("calls", "handled_by", "TEXT DEFAULT ''"),
+        ("calls", "staff_notes", "TEXT DEFAULT ''"),
     ]
     async with aiosqlite.connect(db_path) as db:
         for table, column, col_type in migrations:
@@ -149,6 +152,7 @@ _CALLS_ALLOWED_COLUMNS = {
     "duration_seconds", "transcript", "recording_path", "handoff_requested",
     "handoff_reason", "topics", "status",
     "voicelink_recording_url", "hangup_reason", "transferred_to",
+    "handled_by", "staff_notes",
 }
 
 
