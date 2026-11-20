@@ -50,6 +50,7 @@ from voicelink.media.events import StartEvent, StopEvent, parse_message
 from voicelink.webhooks import parse_webhook
 
 import call_campaign_runner
+import staff_phone
 import media_storage
 import voicelink_client
 from bot import run_bot
@@ -877,9 +878,23 @@ async def voicelink_media_stream(websocket: WebSocket, token: str):
         return
 
     try:
-        await run_voicelink_bot(websocket, start, start_raw)
+        if staff_phone.is_staff_call(start.custom_parameters):
+            # Placed from the dashboard phone: connect the client to the staff member, not the AI.
+            await staff_phone.handle_voicelink_leg(websocket, start)
+        else:
+            await run_voicelink_bot(websocket, start, start_raw)
     except Exception:
         logger.exception(f"VoiceLink call {start.call_sid} crashed")
+
+
+@app.websocket("/api/phone/ws")
+async def staff_phone_socket(websocket: WebSocket):
+    """The dashboard phone: staff call clients from the VoiceLink number (see staff_phone.py)."""
+    if DASHBOARD_PASSWORD and not verify_session(websocket.cookies.get("session_token", "")):
+        await websocket.close(code=1008)
+        return
+    await websocket.accept()
+    await staff_phone.handle_agent_socket(websocket)
 
 
 def _find_recording_url(payload: dict) -> str:
@@ -927,6 +942,8 @@ async def voicelink_webhook(token: str, request: Request):
             await update_call_by_voicelink_sid(call.id, **fields)
         # Close out campaign calls that ended without being answered
         await call_campaign_runner.handle_voicelink_webhook(str(name), call)
+        # Ringing / unanswered updates for calls placed from the dashboard phone
+        await staff_phone.on_webhook(str(name), call)
         # If our AI session for this call is somehow still open, end and save it.
         # Runs in the background: it waits a few seconds and VoiceLink needs its 200 now.
         if str(name) in ("call.ended", "call.completed", "call.failed"):

@@ -37,6 +37,8 @@
         @media (max-width: 767px) { .desktop-table { display: none !important; } .mobile-cards { display: block !important; } }
         @media (min-width: 768px) { .mobile-cards { display: none !important; } }
         .mobile-cards { display: none; }
+        .phone-key { padding: 10px 0; border: 1px solid #e5e7eb; border-radius: 10px; font-size: 1.25rem; color: #1f2937; background: #f9fafb; }
+        .phone-key:active { background: #e5e7eb; }
         .bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 50; background: white; border-top: 1px solid #e5e7eb; display: flex; justify-content: space-around; padding: 4px 0; padding-bottom: env(safe-area-inset-bottom, 8px); }
         @media (min-width: 768px) { .bottom-nav { display: none; } }
         @media (max-width: 767px) { .main-content-pad { padding-bottom: 72px !important; } }
@@ -159,6 +161,7 @@
         <div class="max-w-7xl mx-auto px-4 mt-6 hidden md:block">
             <div class="flex border-b">
                 <button id="tab-calls" onclick="switchTab('calls')" class="px-4 py-2 text-sm tab-active">Calls</button>
+                <button id="tab-phone" onclick="switchTab('phone')" class="px-4 py-2 text-sm text-gray-500 hover:text-gray-700">Phone</button>
                 <button id="tab-inbox" onclick="switchTab('inbox')" class="px-4 py-2 text-sm text-gray-500 hover:text-gray-700">Inbox</button>
                 <button id="tab-contacts" onclick="switchTab('contacts')" class="px-4 py-2 text-sm text-gray-500 hover:text-gray-700">Contacts</button>
                 <button id="tab-campaigns" onclick="switchTab('campaigns')" class="px-4 py-2 text-sm text-gray-500 hover:text-gray-700">Campaigns</button>
@@ -194,6 +197,47 @@
         </div>
 
         <!-- Inbox Panel (two-panel layout) -->
+        <!-- Phone: staff call clients from the VoiceLink number (staff_phone.py) -->
+        <div id="panel-phone" class="max-w-md mx-auto px-4 mt-3 hidden main-content-pad">
+            <div class="bg-white rounded-lg shadow-sm border p-4 space-y-3">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-base font-semibold text-gray-800">Phone</h2>
+                    <span id="phone-callerid" class="text-xs text-gray-500"></span>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-gray-500 mb-1">Your name <span class="text-gray-400">(saved on this device)</span></label>
+                    <input id="phone-staff" type="text" placeholder="e.g. Priyanka" onchange="phoneSaveStaff()" class="w-full border rounded px-3 py-1.5 text-sm">
+                </div>
+                <input id="phone-number" type="tel" inputmode="tel" placeholder="Number to call" class="w-full border rounded px-3 py-2 text-2xl text-center font-mono tracking-wide">
+                <input id="phone-name" type="text" placeholder="Client name (optional)" class="w-full border rounded px-3 py-1.5 text-sm">
+                <div class="grid grid-cols-3 gap-2" id="phone-pad">
+                    <button onclick="phonePress('1')" class="phone-key">1</button>
+                    <button onclick="phonePress('2')" class="phone-key">2</button>
+                    <button onclick="phonePress('3')" class="phone-key">3</button>
+                    <button onclick="phonePress('4')" class="phone-key">4</button>
+                    <button onclick="phonePress('5')" class="phone-key">5</button>
+                    <button onclick="phonePress('6')" class="phone-key">6</button>
+                    <button onclick="phonePress('7')" class="phone-key">7</button>
+                    <button onclick="phonePress('8')" class="phone-key">8</button>
+                    <button onclick="phonePress('9')" class="phone-key">9</button>
+                    <button onclick="phonePress('+')" class="phone-key">+</button>
+                    <button onclick="phonePress('0')" class="phone-key">0</button>
+                    <button onclick="phoneBackspace()" class="phone-key">&#9003;</button>
+                </div>
+                <div class="text-center">
+                    <p id="phone-status" class="text-sm text-gray-500">Ready</p>
+                    <p id="phone-timer" class="text-lg font-mono text-gray-800 hidden">00:00</p>
+                </div>
+                <div class="flex gap-2">
+                    <button id="phone-call-btn" onclick="phoneCall()" class="flex-1 bg-green-500 text-white py-2.5 rounded-lg font-medium hover:bg-green-600">Call</button>
+                    <button id="phone-mute-btn" onclick="phoneToggleMute()" class="hidden flex-1 bg-gray-200 text-gray-700 py-2.5 rounded-lg font-medium hover:bg-gray-300">Mute</button>
+                    <button id="phone-hangup-btn" onclick="phoneHangup()" class="hidden flex-1 bg-red-500 text-white py-2.5 rounded-lg font-medium hover:bg-red-600">Hang up</button>
+                </div>
+                <textarea id="phone-notes" rows="3" oninput="phoneNotesChanged()" placeholder="Notes during the call (saved with the call)" class="w-full border rounded px-3 py-1.5 text-sm"></textarea>
+                <p class="text-xs text-gray-400">Every call is recorded and saved in the Calls tab. On mobile, use earphones to avoid echo. Keypad tones can't be sent, so menus on the other side can't be navigated.</p>
+            </div>
+        </div>
+
         <div id="panel-inbox" class="max-w-7xl mx-auto px-4 mt-3 hidden main-content-pad">
             <div id="inbox-container" class="bg-white rounded-lg shadow-sm border flex" style="height: calc(100vh - 320px); min-height: 450px;">
                 <!-- Left: Conversation List -->
@@ -1053,9 +1097,9 @@
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                 <span class="text-xs mt-0.5">Contacts</span>
             </button>
-            <button onclick="switchTab('orders')" data-tab="orders" class="flex flex-col items-center py-1 px-2 text-gray-500">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
-                <span class="text-xs mt-0.5">Orders</span>
+            <button onclick="switchTab('phone')" data-tab="phone" class="flex flex-col items-center py-1 px-2 text-gray-500">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+                <span class="text-xs mt-0.5">Phone</span>
             </button>
             <button onclick="toggleMoreMenu()" data-tab="more" class="flex flex-col items-center py-1 px-2 text-gray-500">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
@@ -1068,6 +1112,10 @@
         <div id="more-menu" class="more-menu">
             <div class="p-4 space-y-1">
                 <div class="w-10 h-1 bg-gray-300 rounded-full mx-auto mb-3"></div>
+                <button onclick="closeMoreMenu(); switchTab('orders')" class="w-full flex items-center gap-3 px-4 py-3 rounded-lg hover:bg-gray-50 text-left">
+                    <svg class="w-5 h-5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+                    <span class="text-sm font-medium text-gray-700">Orders</span>
+                </button>
                 <button onclick="closeMoreMenu(); switchTab('campaigns')" class="w-full flex items-center gap-3 px-4 py-3 rounded-lg hover:bg-gray-50 text-left">
                     <svg class="w-5 h-5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z"/></svg>
                     <span class="text-sm font-medium text-gray-700">Campaigns</span>
@@ -1251,7 +1299,7 @@
 
     function switchTab(tab) {
         currentTab = tab;
-        ['calls', 'inbox', 'contacts', 'campaigns', 'orders', 'knowledge'].forEach(t => {
+        ['calls', 'phone', 'inbox', 'contacts', 'campaigns', 'orders', 'knowledge'].forEach(t => {
             const btn = document.getElementById('tab-' + t);
             const panel = document.getElementById('panel-' + t);
             if (t === tab) {
@@ -1265,7 +1313,7 @@
         // Sync bottom nav active states
         document.querySelectorAll('#bottom-nav button').forEach(btn => {
             const t = btn.dataset.tab;
-            if (t === tab || (t === 'more' && (tab === 'campaigns' || tab === 'knowledge'))) {
+            if (t === tab || (t === 'more' && (tab === 'campaigns' || tab === 'knowledge' || tab === 'orders'))) {
                 btn.classList.remove('text-gray-500');
                 btn.classList.add('text-blue-600');
             } else {
@@ -1284,6 +1332,7 @@
         if (tab === 'campaigns') { if (campaignMode === 'calls') loadCallCampaigns(); else loadCampaigns(); }
         if (tab === 'orders') { loadOrders(); loadOrderStats(); }
         if (tab === 'knowledge') resetKnowledgeMobileView();
+        if (tab === 'phone') phoneOpen();
     }
 
     // --- More Menu ---
@@ -1433,6 +1482,7 @@
     // Phone calls (VoiceLink) share the calls list with WhatsApp calls; WhatsApp gets no badge.
     function channelBadge(c) {
         if (c.channel !== 'phone') return '';
+        if (c.handled_by) return ` <span class="badge bg-green-100 text-green-700">Phone · Staff: ${escapeHtml(c.handled_by)}</span>`;
         const label = c.direction === 'outbound' ? 'Phone · Outbound' : 'Phone';
         return ` <span class="badge bg-indigo-100 text-indigo-700">${label}</span>`;
     }
@@ -1478,6 +1528,14 @@
     function toggleTranscript(id) {
         const row = document.getElementById('transcript-' + id);
         if (row) row.classList.toggle('open');
+    }
+
+    // Staff calls have no AI transcript; show the notes typed during the call instead.
+    function renderCallBody(c) {
+        if (!c.handled_by) return renderTranscript(c.transcript);
+        return c.staff_notes
+            ? `<div class="whitespace-pre-wrap">${escapeHtml(c.staff_notes)}</div>`
+            : '<p class="text-gray-400 italic">No notes</p>';
     }
 
     function renderTranscript(transcript) {
@@ -1676,8 +1734,8 @@
                     <tr id="transcript-call-${safeId}" class="transcript-row">
                         <td colspan="8" class="px-4 py-3 bg-gray-50">
                             <div class="max-w-3xl">
-                                <h4 class="font-medium text-gray-700 mb-2">Transcript</h4>
-                                <div class="bg-white border rounded p-3 max-h-64 overflow-y-auto text-sm">${renderTranscript(c.transcript)}</div>
+                                <h4 class="font-medium text-gray-700 mb-2">${c.handled_by ? 'Notes' : 'Transcript'}</h4>
+                                <div class="bg-white border rounded p-3 max-h-64 overflow-y-auto text-sm">${renderCallBody(c)}</div>
                                 ${recordingSrc ? `<div class="mt-2"><div class="flex items-center justify-between mb-1"><h4 class="font-medium text-gray-700">Recording</h4><button onclick="event.stopPropagation(); deleteRecording('${safeId}')" class="text-xs bg-red-100 text-red-700 px-2 py-1 rounded hover:bg-red-200">Delete Recording</button></div><audio controls class="w-full" src="${recordingSrc}"></audio></div>` : ''}
                             </div>
                         </td>
@@ -1706,8 +1764,8 @@
                             <button onclick="event.stopPropagation(); deleteSingleCall('${safeId}')" class="text-xs bg-red-100 text-red-700 px-2 py-1 rounded">Delete</button>
                         </div>
                         <div class="call-expand hidden mt-3 border-t pt-2">
-                            <div class="text-xs font-medium text-gray-600 mb-1">Transcript</div>
-                            <div class="bg-gray-50 border rounded p-2 max-h-48 overflow-y-auto text-xs">${renderTranscript(c.transcript)}</div>
+                            <div class="text-xs font-medium text-gray-600 mb-1">${c.handled_by ? 'Notes' : 'Transcript'}</div>
+                            <div class="bg-gray-50 border rounded p-2 max-h-48 overflow-y-auto text-xs">${renderCallBody(c)}</div>
                             ${recordingSrc ? `<audio controls class="w-full mt-2" src="${recordingSrc}"></audio>` : ''}
                         </div>
                     </div>`;
@@ -2160,6 +2218,7 @@
                         <td class="px-4 py-2 text-xs text-gray-500">${formatTime(c.last_seen)}</td>
                         <td class="px-4 py-2">
                             <button onclick="editContact('${safeId}')" class="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded hover:bg-blue-200">Edit</button>
+                            ${c.phone ? `<button onclick="callWithPhone(this)" data-phone="${escapeAttr(c.phone)}" data-name="${escapeAttr(c.name || '')}" class="text-xs bg-green-100 text-green-700 px-2 py-1 rounded hover:bg-green-200" title="Call this contact yourself from the Phone tab">Call</button>` : ''}
                             ${c.phone ? `<button onclick="callWithAI(this)" data-phone="${escapeAttr(c.phone)}" data-name="${escapeAttr(c.name || '')}" class="text-xs bg-indigo-100 text-indigo-700 px-2 py-1 rounded hover:bg-indigo-200" title="Have the AI phone this contact">AI Call</button>` : ''}
                         </td>
                     </tr>`;
@@ -2186,6 +2245,7 @@
                         <div class="flex items-center justify-between">
                             <span class="text-xs text-gray-400">${formatTime(c.last_seen)}</span>
                             <button onclick="editContact('${safeId}')" class="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded">Edit</button>
+                            ${c.phone ? `<button onclick="callWithPhone(this)" data-phone="${escapeAttr(c.phone)}" data-name="${escapeAttr(c.name || '')}" class="text-xs bg-green-100 text-green-700 px-2 py-1 rounded">Call</button>` : ''}
                             ${c.phone ? `<button onclick="callWithAI(this)" data-phone="${escapeAttr(c.phone)}" data-name="${escapeAttr(c.name || '')}" class="text-xs bg-indigo-100 text-indigo-700 px-2 py-1 rounded">AI Call</button>` : ''}
                         </div>
                     </div>`;
@@ -3294,6 +3354,265 @@
             await authFetch(`/api/do-not-call/${encodeURIComponent(btn.dataset.phone)}`, { method: 'DELETE' });
             loadDoNotCall();
         } catch (e) { if (e.message !== 'Unauthorized') alert('Failed: ' + e.message); }
+    }
+
+    // --- Phone tab: staff call clients from the VoiceLink number (server: staff_phone.py) ---
+    // Audio crosses the wire as G.711 A-law, 8 kHz, 160-byte (20 ms) frames: the browser
+    // converts mic and speaker audio itself, so the server just relays it.
+    const PHONE_WORKLET_SRC = `
+        const SEG_END = [0x1F, 0x3F, 0x7F, 0xFF, 0x1FF, 0x3FF, 0x7FF, 0xFFF];
+        function linearToAlaw(pcm) {
+            let mask;
+            pcm = pcm >> 3;
+            if (pcm >= 0) { mask = 0xD5; } else { mask = 0x55; pcm = -pcm - 1; }
+            let seg = 8;
+            for (let i = 0; i < 8; i++) if (pcm <= SEG_END[i]) { seg = i; break; }
+            if (seg >= 8) return 0x7F ^ mask;
+            let aval = seg << 4;
+            aval |= seg < 2 ? (pcm >> 1) & 0x0F : (pcm >> seg) & 0x0F;
+            return aval ^ mask;
+        }
+        function alawToLinear(a) {
+            a ^= 0x55;
+            let t = (a & 0x0F) << 4;
+            const seg = (a & 0x70) >> 4;
+            if (seg === 0) t += 8; else if (seg === 1) t += 0x108; else t = (t + 0x108) << (seg - 1);
+            return (a & 0x80) ? t : -t;
+        }
+        // Mic -> 8 kHz A-law frames (averaging down from the device rate).
+        class PhoneCapture extends AudioWorkletProcessor {
+            constructor() { super(); this.step = 8000 / sampleRate; this.pos = 0; this.sum = 0; this.n = 0; this.buf = new Uint8Array(160); this.len = 0; }
+            process(inputs) {
+                const ch = inputs[0] && inputs[0][0];
+                if (!ch) return true;
+                for (let i = 0; i < ch.length; i++) {
+                    this.sum += ch[i]; this.n++; this.pos += this.step;
+                    if (this.pos >= 1) {
+                        this.pos -= 1;
+                        const v = Math.max(-1, Math.min(1, this.sum / this.n));
+                        this.sum = 0; this.n = 0;
+                        this.buf[this.len++] = linearToAlaw(Math.round(v * 32767));
+                        if (this.len === 160) { this.port.postMessage(this.buf.slice(0)); this.len = 0; }
+                    }
+                }
+                return true;
+            }
+        }
+        // 8 kHz A-law frames -> speaker, with ~80 ms of buffering against network jitter.
+        class PhonePlayer extends AudioWorkletProcessor {
+            constructor() {
+                super(); this.step = 8000 / sampleRate; this.q = []; this.cur = null; this.i = 0; this.frac = 0; this.primed = false;
+                this.port.onmessage = e => {
+                    const a = e.data, f = new Float32Array(a.length);
+                    for (let k = 0; k < a.length; k++) f[k] = alawToLinear(a[k]) / 32768;
+                    this.q.push(f);
+                    if (this.q.length > 50) this.q.splice(0, this.q.length - 10);  // fell far behind: catch up
+                };
+            }
+            process(inputs, outputs) {
+                const out = outputs[0][0];
+                for (let k = 0; k < out.length; k++) {
+                    if (!this.cur) {
+                        if (this.q.length < (this.primed ? 1 : 4)) { out[k] = 0; this.primed = false; continue; }
+                        this.cur = this.q.shift(); this.i = 0; this.primed = true;
+                    }
+                    const a = this.cur[this.i];
+                    const b = this.i + 1 < this.cur.length ? this.cur[this.i + 1] : (this.q.length ? this.q[0][0] : a);
+                    out[k] = a + (b - a) * this.frac;
+                    this.frac += this.step;
+                    while (this.frac >= 1) { this.frac -= 1; this.i++; if (this.i >= this.cur.length) { this.cur = null; break; } }
+                }
+                for (let c = 1; c < outputs[0].length; c++) outputs[0][c].set(out);
+                return true;
+            }
+        }
+        registerProcessor('phone-capture', PhoneCapture);
+        registerProcessor('phone-player', PhonePlayer);
+    `;
+    const PHONE_SILENCE = new Uint8Array(160).fill(0xD5);
+    let phoneWs = null, phoneAudio = null, phoneState = 'idle', phoneMuted = false;
+    let phoneTimerId = null, phoneConnectedAt = 0, phoneNotesTimer = null, phoneWakeLock = null;
+
+    function phoneOpen() {
+        try { document.getElementById('phone-staff').value = localStorage.getItem('phoneStaffName') || ''; } catch (e) { /* storage blocked */ }
+        phoneEnsureSocket().catch(() => {});
+    }
+
+    function phoneSaveStaff() {
+        try { localStorage.setItem('phoneStaffName', document.getElementById('phone-staff').value.trim()); } catch (e) { /* storage blocked */ }
+    }
+
+    function phonePress(d) {
+        if (phoneState !== 'idle') return;
+        document.getElementById('phone-number').value += d;
+    }
+
+    function phoneBackspace() {
+        if (phoneState !== 'idle') return;
+        const el = document.getElementById('phone-number');
+        el.value = el.value.slice(0, -1);
+    }
+
+    function phoneSetStatus(text, cls) {
+        const el = document.getElementById('phone-status');
+        el.textContent = text;
+        el.className = 'text-sm ' + (cls || 'text-gray-500');
+    }
+
+    function phoneSetState(state) {
+        phoneState = state;
+        const inCall = state !== 'idle';
+        document.getElementById('phone-call-btn').classList.toggle('hidden', inCall);
+        document.getElementById('phone-hangup-btn').classList.toggle('hidden', !inCall);
+        document.getElementById('phone-mute-btn').classList.toggle('hidden', state !== 'connected');
+        document.getElementById('phone-number').disabled = inCall;
+        document.getElementById('phone-name').disabled = inCall;
+    }
+
+    function phoneEnsureSocket() {
+        if (phoneWs && phoneWs.readyState === WebSocket.OPEN) return Promise.resolve(phoneWs);
+        return new Promise((resolve, reject) => {
+            const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/phone/ws`);
+            ws.binaryType = 'arraybuffer';
+            ws.onmessage = ev => {
+                if (ev.data instanceof ArrayBuffer) {
+                    if (phoneAudio) phoneAudio.player.port.postMessage(new Uint8Array(ev.data));
+                    return;
+                }
+                const msg = JSON.parse(ev.data);
+                if (msg.type === 'ready') {
+                    document.getElementById('phone-callerid').textContent = msg.did ? `Calls show as ${msg.did}` : '';
+                    if (!msg.enabled) phoneSetStatus('Phone calling is not set up (VoiceLink)', 'text-red-600');
+                    phoneWs = ws; resolve(ws);
+                } else phoneHandleMessage(msg);
+            };
+            ws.onerror = () => reject(new Error('Could not connect the phone'));
+            ws.onclose = () => {
+                if (phoneWs === ws) phoneWs = null;
+                if (phoneState !== 'idle') phoneCallEnded('connection to the server lost');
+            };
+        });
+    }
+
+    async function phoneStartAudio() {
+        if (phoneAudio) return;
+        const stream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const url = URL.createObjectURL(new Blob([PHONE_WORKLET_SRC], { type: 'application/javascript' }));
+        await ctx.audioWorklet.addModule(url);
+        URL.revokeObjectURL(url);
+        const capture = new AudioWorkletNode(ctx, 'phone-capture');
+        const player = new AudioWorkletNode(ctx, 'phone-player', { outputChannelCount: [1] });
+        const sink = ctx.createGain();
+        sink.gain.value = 0;  // keeps the capture node running without playing the mic back
+        ctx.createMediaStreamSource(stream).connect(capture).connect(sink).connect(ctx.destination);
+        player.connect(ctx.destination);
+        capture.port.onmessage = e => {
+            if (phoneState === 'connected' && phoneWs && phoneWs.readyState === WebSocket.OPEN) {
+                phoneWs.send(phoneMuted ? PHONE_SILENCE : e.data);
+            }
+        };
+        if (ctx.state === 'suspended') await ctx.resume();
+        phoneAudio = { ctx, stream, capture, player };
+    }
+
+    function phoneStopAudio() {
+        if (!phoneAudio) return;
+        phoneAudio.stream.getTracks().forEach(t => t.stop());
+        phoneAudio.ctx.close();
+        phoneAudio = null;
+    }
+
+    async function phoneCall(force) {
+        const to = document.getElementById('phone-number').value.trim();
+        const staff = document.getElementById('phone-staff').value.trim();
+        if (!to) { phoneSetStatus('Enter a number to call', 'text-red-600'); return; }
+        if (!staff) { phoneSetStatus('Enter your name first (it is saved with each call)', 'text-red-600'); return; }
+        phoneSaveStaff();
+        try {
+            await phoneStartAudio();  // asks for the microphone on the first call
+        } catch (e) {
+            phoneSetStatus('Microphone not available: ' + e.message, 'text-red-600');
+            return;
+        }
+        let ws;
+        try { ws = await phoneEnsureSocket(); } catch (e) { phoneSetStatus(e.message, 'text-red-600'); return; }
+        document.getElementById('phone-notes').value = '';
+        phoneMuted = false;
+        document.getElementById('phone-mute-btn').textContent = 'Mute';
+        phoneSetState('dialing');
+        phoneSetStatus('Dialing…', 'text-blue-600');
+        ws.send(JSON.stringify({ type: 'dial', to, name: document.getElementById('phone-name').value.trim(), staff, force: !!force }));
+    }
+
+    function phoneHandleMessage(msg) {
+        if (msg.type === 'status') {
+            if (msg.status === 'ringing') phoneSetStatus('Ringing…', 'text-blue-600');
+            if (msg.status === 'connected') {
+                phoneSetState('connected');
+                phoneSetStatus('Connected · recording', 'text-green-600');
+                phoneConnectedAt = Date.now();
+                const timer = document.getElementById('phone-timer');
+                timer.classList.remove('hidden');
+                clearInterval(phoneTimerId);
+                phoneTimerId = setInterval(() => {
+                    const s = Math.floor((Date.now() - phoneConnectedAt) / 1000);
+                    timer.textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+                }, 500);
+                if (navigator.wakeLock) navigator.wakeLock.request('screen').then(l => { phoneWakeLock = l; }).catch(() => {});
+            }
+        } else if (msg.type === 'ended') {
+            phoneCallEnded(msg.reason);
+        } else if (msg.type === 'confirm_do_not_call') {
+            phoneSetState('idle');
+            if (confirm(`${msg.to} is on the do-not-call list (they asked not to be called). Call anyway?`)) phoneCall(true);
+            else phoneSetStatus('Not called', 'text-gray-500');
+        } else if (msg.type === 'error') {
+            phoneSetState('idle');
+            phoneSetStatus(msg.message, 'text-red-600');
+        }
+    }
+
+    function phoneCallEnded(reason) {
+        const wasConnected = phoneState === 'connected';
+        phoneSetState('idle');
+        clearInterval(phoneTimerId);
+        document.getElementById('phone-timer').classList.add('hidden');
+        if (phoneWakeLock) { phoneWakeLock.release().catch(() => {}); phoneWakeLock = null; }
+        phoneStopAudio();
+        phoneSetStatus(wasConnected ? `Call ended (${reason}) · saved in the Calls tab` : `Call ended: ${reason}`,
+            wasConnected ? 'text-gray-600' : 'text-orange-600');
+    }
+
+    function phoneHangup() {
+        if (phoneWs && phoneWs.readyState === WebSocket.OPEN) phoneWs.send(JSON.stringify({ type: 'hangup' }));
+        else phoneCallEnded('hung up');
+    }
+
+    function phoneToggleMute() {
+        phoneMuted = !phoneMuted;
+        document.getElementById('phone-mute-btn').textContent = phoneMuted ? 'Unmute' : 'Mute';
+        phoneSetStatus(phoneMuted ? 'Muted · recording' : 'Connected · recording', phoneMuted ? 'text-orange-600' : 'text-green-600');
+    }
+
+    function phoneNotesChanged() {
+        clearTimeout(phoneNotesTimer);
+        phoneNotesTimer = setTimeout(() => {
+            if (phoneWs && phoneWs.readyState === WebSocket.OPEN) {
+                phoneWs.send(JSON.stringify({ type: 'notes', text: document.getElementById('phone-notes').value }));
+            }
+        }, 800);
+    }
+
+    // Contacts tab "Call" button: open the phone with the contact filled in.
+    function callWithPhone(btn) {
+        switchTab('phone');
+        if (phoneState !== 'idle') return;
+        document.getElementById('phone-number').value = btn.dataset.phone;
+        document.getElementById('phone-name').value = btn.dataset.name || '';
+        phoneSetStatus('Press Call to dial', 'text-gray-500');
     }
 
     // One-off AI call to a single contact (Contacts tab "AI Call" button)

@@ -129,6 +129,31 @@ Other behaviour:
   banner on the AI Calls page shows when test mode is on. Tag the members who agreed to test in the
   Contacts tab.
 
+### Staff phone (call clients yourself)
+
+The **Phone** tab (bottom bar on mobile) lets staff call any number from the VoiceLink number,
+talking through the browser's microphone and speaker. The client sees the VoiceLink number.
+
+```
+staff browser (mic/speaker) ⇄ /api/phone/ws ⇄ server ⇄ VoiceLink media socket ⇄ client's phone
+```
+
+- Enter your name once (it is saved on that device and stored with each call), type or paste
+  the number, or press **Call** on a contact in the Contacts tab.
+- **Every call is recorded** (both sides) and saved in the **Calls** tab with a *Staff* badge,
+  your name and any notes typed during the call.
+- Works in Chrome or Edge on desktop and Chrome on Android; allow the microphone on the first call.
+  On mobile, use earphones to avoid echo.
+- Numbers on the do-not-call list ask for confirmation before dialling.
+- Staff calls use the same VoiceLink channels as AI calls. With all channels busy (for example a
+  campaign running at full width) the call fails; pause the campaign or lower *Calls at once*.
+- Keypad tones are not carried, so IVR menus on the other side can't be navigated.
+
+How it works: the call is placed with VoiceLink's `add_lead` like an AI call, tagged
+`mode=staff` in its custom parameters. When the client answers, VoiceLink opens the usual media
+socket and `server.py` hands it to `staff_phone.py` instead of the AI. Audio stays G.711 A-law
+at 8 kHz end to end (the browser encodes and decodes it), so the server only relays it.
+
 Before a large campaign, check:
 
 - **Wallet:** the *client* account's wallet pays for calls, at roughly ₹0.50 per minute.
