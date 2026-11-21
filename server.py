@@ -127,7 +127,7 @@ from db import (
     save_voicelink_event,
     update_call_by_voicelink_sid,
 )
-from knowledge import KNOWLEDGE_DIR, load_knowledge
+from knowledge import KNOWLEDGE_DIR, knowledge_file_names, load_knowledge, parse_knowledge_files
 from message_router import route_webhook
 import push_notifications
 from orders import handle_razorpay_webhook
@@ -847,6 +847,13 @@ def _call_campaign_fields(body: dict, partial: bool) -> dict:
         if unknown:
             raise HTTPException(status_code=400, detail=f"Unknown outcomes in followup_on: {unknown}")
         fields["followup_on"] = ",".join(chosen)
+    if "knowledge_files" in body:
+        # Which knowledge documents this campaign's calls use ('' = all of them).
+        chosen = parse_knowledge_files(body.get("knowledge_files"))
+        unknown = [f for f in chosen if f not in knowledge_file_names()]
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"Unknown knowledge files: {unknown}")
+        fields["knowledge_files"] = ",".join(chosen)
     for key, lo, hi in (("max_attempts", 1, 5), ("retry_gap_minutes", 5, 24 * 60),
                         ("max_parallel", 1, 50), ("max_call_seconds", 60, 15 * 60)):
         if key in body:
@@ -894,6 +901,7 @@ async def api_call_campaign_types():
         "languages": list(LANGUAGES),
         "channels": call_campaign_runner.MAX_CONCURRENT_CALLS,
         "test_mode_tag": call_campaign_runner.OUTBOUND_ALLOWED_TAG,
+        "knowledge_files": knowledge_file_names(),
     }
 
 
@@ -956,6 +964,7 @@ async def api_create_call_campaign(request: Request):
         "brief": "Date, venue, agenda, how to register ...",      # details the AI can use
         "followup_template": "alumni_meet_details",               # optional WhatsApp template
         "followup_on": "interested,callback",                     # optional: only these outcomes
+        "knowledge_files": "courses.md,general.md",               # optional: '' = all knowledge
         "max_attempts": 2, "retry_gap_minutes": 60,
         "call_window_start": "10:00", "call_window_end": "19:00", # IST
         "campaign_type": "lead",           # custom | birthday | lead | donation

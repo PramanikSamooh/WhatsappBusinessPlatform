@@ -72,6 +72,7 @@ from chat_db import add_message, get_or_create_conversation
 from contacts_db import get_or_create_contact, is_blocked
 from db import complete_call_record, create_call_record
 from hooks import send_call_summary
+from customer_memory import build_customer_memory
 from knowledge import load_knowledge, load_prompt
 from misuse import MISUSE_RULE, add_to_misuse_list, flag_misuse_function, is_on_misuse_list
 from utils import detect_handoff, extract_topics, generate_id
@@ -184,7 +185,7 @@ def _is_outbound(start: StartEvent) -> bool:
 
 def _build_system_prompt(
     outbound: bool, knowledge: str, customer_name: str, purpose: str, brief: str = "",
-    call_handling: str = "",
+    call_handling: str = "", memory: str = "",
 ) -> str:
     business_label = _BUSINESS_NAME
     if _BUSINESS_SHORT and _BUSINESS_SHORT != _BUSINESS_NAME:
@@ -205,6 +206,8 @@ def _build_system_prompt(
         # Campaign-specific details (event info, FAQs) — kept out of the shared
         # knowledge base so each campaign can carry its own.
         prompt += f"\n\nCALL BRIEF (details for this call; use them to answer questions):\n{brief}"
+    # What this person said in earlier chats and calls (customer_memory.py).
+    prompt += memory
     return (
         prompt + (_TRANSFER_RULE if _TRANSFER_NUMBER else "") + call_handling
         + MISUSE_RULE.format(business=_BUSINESS_SHORT or _BUSINESS_NAME)
@@ -311,7 +314,9 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
         await websocket.close()
         return
 
-    knowledge_context = load_knowledge()
+    # A campaign can limit its calls to chosen knowledge documents ('' = all).
+    knowledge_context = load_knowledge((campaign or {}).get("knowledge_files"))
+    memory = await build_customer_memory(caller_phone) if caller_phone else ""
 
     # Feed the start frame we already consumed to the serializer so it learns
     # stream_sid and the media format exactly as if it had read it itself.
@@ -346,7 +351,7 @@ async def run_voicelink_bot(websocket, start: StartEvent, start_raw: str):
     listen, respond, llm, user_params = build_voice_services(
         _build_system_prompt(
             outbound, knowledge_context, caller_name, purpose, (campaign or {}).get("brief", ""),
-            call_handling,
+            call_handling, memory,
         )
     )
     if outbound:

@@ -58,6 +58,7 @@ from contacts_db import get_or_create_contact, is_blocked
 from db import complete_call_record, create_call_record
 from hooks import send_call_summary
 from knowledge import load_prompt
+from customer_memory import build_customer_memory
 from misuse import MISUSE_RULE, add_to_misuse_list, flag_misuse_function, is_on_misuse_list
 from utils import detect_handoff, extract_topics, generate_id
 from whatsapp_messaging import send_followup_message
@@ -416,6 +417,9 @@ async def run_bot(
         business_short=_BUSINESS_SHORT or _BUSINESS_NAME,
         business_location=business_location,
     ) + MISUSE_RULE.format(business=_BUSINESS_SHORT or _BUSINESS_NAME)
+    if caller_phone:
+        # What this caller said in earlier chats and calls (customer_memory.py).
+        system_instruction += await build_customer_memory(caller_phone)
 
     transport = SmallWebRTCTransport(
         webrtc_connection=webrtc_connection,

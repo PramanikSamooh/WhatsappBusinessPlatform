@@ -14,20 +14,48 @@ from loguru import logger
 KNOWLEDGE_DIR = Path(__file__).parent / "knowledge"
 
 
-def load_knowledge() -> str:
-    """Load all .md files from knowledge/ directory, excluding prompt_* files.
+def knowledge_file_names() -> list[str]:
+    """Knowledge documents (not prompt_* files), e.g. ['courses.md', 'general.md']."""
+    if not KNOWLEDGE_DIR.exists():
+        return []
+    return [f.name for f in sorted(KNOWLEDGE_DIR.glob("*.md")) if not f.name.startswith("prompt_")]
+
+
+def parse_knowledge_files(value) -> list[str]:
+    """'a.md, b.md' or ['a.md'] -> ['a.md', 'b.md'] (blank entries dropped)."""
+    if isinstance(value, (list, tuple)):
+        items = value
+    else:
+        items = str(value or "").split(",")
+    return [str(i).strip() for i in items if str(i).strip()]
+
+
+def load_knowledge(files=None) -> str:
+    """Load .md files from knowledge/ directory, excluding prompt_* files.
+
+    Args:
+        files: only these file names (list or comma-separated string), e.g. a
+            campaign's chosen documents. Empty/None = every document. Names that
+            no longer exist are skipped; if none are left, every document is used.
 
     Returns:
-        Combined content of all knowledge documents.
+        Combined content of the knowledge documents.
     """
     if not KNOWLEDGE_DIR.exists():
         logger.warning(f"Knowledge directory not found: {KNOWLEDGE_DIR}")
         return ""
 
+    chosen = set(parse_knowledge_files(files))
+    if chosen and not chosen & set(knowledge_file_names()):
+        logger.warning(f"None of the chosen knowledge files exist ({sorted(chosen)}); using all")
+        chosen = set()
+
     documents = []
     for md_file in sorted(KNOWLEDGE_DIR.glob("*.md")):
         # Skip prompt files — they are loaded separately via load_prompt()
         if md_file.name.startswith("prompt_"):
+            continue
+        if chosen and md_file.name not in chosen:
             continue
         try:
             content = md_file.read_text(encoding="utf-8").strip()
