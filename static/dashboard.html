@@ -863,6 +863,10 @@
                         <select id="ccm-followup" class="w-full border rounded px-3 py-1.5 text-sm"><option value="">Default follow-up</option></select>
                     </div>
                     <div>
+                        <label class="block text-xs font-medium text-gray-500 mb-1">Knowledge the AI uses on these calls <span class="text-gray-400">(none ticked = all knowledge files)</span></label>
+                        <div id="ccm-knowledge" class="flex flex-wrap gap-x-4 gap-y-1 text-sm"></div>
+                    </div>
+                    <div>
                         <label class="block text-xs font-medium text-gray-500 mb-1">Send the follow-up only when the call ended as <span class="text-gray-400">(none ticked = everyone the AI spoke with)</span></label>
                         <div id="ccm-followup-on" class="flex flex-wrap gap-x-4 gap-y-1 text-sm"></div>
                     </div>
@@ -3027,6 +3031,7 @@
     async function showCallCampaignModal(campaign) {
         editingCallCampaignId = campaign ? campaign.id : null;
         let info;
+        callTypesInfo = null;  // re-read so newly added knowledge files show up
         try { info = await loadCallTypes(); } catch (e) { if (e.message !== 'Unauthorized') alert('Failed to load campaign types: ' + e.message); return; }
         const typeSelect = document.getElementById('ccm-type');
         typeSelect.innerHTML = Object.entries(info.types).map(([key, t]) =>
@@ -3048,6 +3053,10 @@
         document.getElementById('ccm-channels-hint').textContent = `(max ${info.channels} channel${info.channels === 1 ? '' : 's'})`;
         document.getElementById('ccm-max-minutes').value = campaign ? Math.round((campaign.max_call_seconds || 240) / 60) : 4;
         renderFollowupOutcomes(typeSelect.value, campaign ? (campaign.followup_on || '').split(',').filter(Boolean) : []);
+        const chosenKnowledge = campaign ? (campaign.knowledge_files || '').split(',').filter(Boolean) : [];
+        document.getElementById('ccm-knowledge').innerHTML = (info.knowledge_files || []).map(f => `
+            <label class="inline-flex items-center gap-1"><input type="checkbox" value="${escapeAttr(f)}" ${chosenKnowledge.includes(f) ? 'checked' : ''}> ${escapeHtml(f.replace(/\.md$/, ''))}</label>`).join('')
+            || '<span class="text-gray-400 text-xs">No knowledge files yet</span>';
         document.getElementById('ccm-error').classList.add('hidden');
         loadFollowupTemplateOptions(campaign ? campaign.followup_template : '');
         document.getElementById('call-campaign-modal').classList.remove('hidden');
@@ -3093,6 +3102,7 @@
             max_parallel: parseInt(document.getElementById('ccm-parallel').value || '1', 10),
             max_call_seconds: 60 * parseInt(document.getElementById('ccm-max-minutes').value || '4', 10),
             followup_on: [...document.querySelectorAll('#ccm-followup-on input:checked')].map(i => i.value).join(','),
+            knowledge_files: [...document.querySelectorAll('#ccm-knowledge input:checked')].map(i => i.value).join(','),
         };
         const errEl = document.getElementById('ccm-error');
         if (!body.name || !body.purpose) {

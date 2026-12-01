@@ -40,6 +40,7 @@ _MIGRATIONS = [
     ("call_campaigns", "max_parallel", "INTEGER DEFAULT 1"),
     ("call_campaigns", "max_call_seconds", "INTEGER DEFAULT 240"),
     ("call_campaigns", "followup_on", "TEXT DEFAULT ''"),  # comma-separated outcomes; '' = everyone reached
+    ("call_campaigns", "knowledge_files", "TEXT DEFAULT ''"),  # comma-separated knowledge docs; '' = all
     ("call_campaign_recipients", "variables", "TEXT DEFAULT '{}'"),
     ("call_campaign_recipients", "outcome", "TEXT DEFAULT ''"),
     ("call_campaign_recipients", "outcome_details", "TEXT DEFAULT '{}'"),
@@ -135,17 +136,19 @@ async def create_call_campaign(
     max_parallel: int = 1,
     max_call_seconds: int = 240,
     followup_on: str = "",
+    knowledge_files: str = "",
 ) -> dict:
     campaign_id = generate_id()
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
             """INSERT INTO call_campaigns (id, name, purpose, brief, followup_template,
                max_attempts, retry_gap_minutes, call_window_start, call_window_end,
-               campaign_type, language, max_parallel, max_call_seconds, followup_on, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               campaign_type, language, max_parallel, max_call_seconds, followup_on, knowledge_files,
+               created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (campaign_id, name, purpose, brief, followup_template, max_attempts,
              retry_gap_minutes, call_window_start, call_window_end, campaign_type, language,
-             max_parallel, max_call_seconds, followup_on, _now()),
+             max_parallel, max_call_seconds, followup_on, knowledge_files, _now()),
         )
         await db.commit()
     logger.info(f"Call campaign created: {campaign_id} ({name})")
@@ -181,7 +184,7 @@ _CAMPAIGN_ALLOWED_COLUMNS = {
     "name", "purpose", "brief", "followup_template", "status", "max_attempts",
     "retry_gap_minutes", "call_window_start", "call_window_end", "last_error",
     "started_at", "completed_at", "campaign_type", "language", "max_parallel",
-    "max_call_seconds", "followup_on",
+    "max_call_seconds", "followup_on", "knowledge_files",
 }
 
 

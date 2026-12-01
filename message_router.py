@@ -28,6 +28,20 @@ import push_notifications
 from whatsapp_messaging import download_whatsapp_media, mark_message_as_read, send_whatsapp_text
 
 SUPPORT_PHONE = os.getenv("SUPPORT_PHONE", "")
+# Auto-reply when someone sends a file/photo/voice note. Blank = the default text
+# below; "off" = no reply. {support_phone} is replaced with SUPPORT_PHONE.
+# Never sent when AI replies are off (AI_ENABLED / dashboard switch, or for the contact).
+MEDIA_AUTO_REPLY = os.getenv("MEDIA_AUTO_REPLY", "").strip()
+_DEFAULT_MEDIA_REPLY = "We received your file. Our team will review it."
+_DEFAULT_MEDIA_REPLY_PHONE = " For immediate help, call us at {support_phone}."
+
+
+def media_auto_reply_text() -> str:
+    """The acknowledgement for an incoming file, or '' when switched off."""
+    if MEDIA_AUTO_REPLY.lower() in ("off", "false", "0", "no", "none"):
+        return ""
+    text = MEDIA_AUTO_REPLY or (_DEFAULT_MEDIA_REPLY + (_DEFAULT_MEDIA_REPLY_PHONE if SUPPORT_PHONE else ""))
+    return text.replace("{support_phone}", SUPPORT_PHONE)
 
 # Global AI toggle — can be changed at runtime via /api/settings/ai endpoint
 _global_ai_enabled = os.getenv("AI_ENABLED", "true").lower() in ("true", "1", "yes")
@@ -133,7 +147,7 @@ async def route_webhook(body: dict, knowledge_context: str) -> dict:
             if msg_type in ("image", "audio", "video", "document", "sticker"):
                 return await _handle_media(
                     sender_phone, sender_name, msg, msg_type,
-                    wa_message_id, contact_id,
+                    wa_message_id, contact_id, ai_enabled,
                 )
 
             if msg_type == "interactive":
@@ -224,6 +238,7 @@ async def _handle_media(
     msg_type: str,
     wa_message_id: str,
     contact_id: str,
+    ai_enabled: int = 1,
 ) -> dict:
     """Handle media messages — download to MinIO, store reference, acknowledge."""
     if wa_message_id:
@@ -258,10 +273,11 @@ async def _handle_media(
         msg_type=msg_type, media_key=media_key,
     )
 
-    # Auto-reply acknowledging the media
-    reply = f"We received your file. Our team will review it. For immediate help, call us at {SUPPORT_PHONE}."
-    await send_whatsapp_text(sender_phone, reply)
-    await add_message(conv_id, "assistant", reply, direction="outbound", source="ai")
+    # Auto-reply acknowledging the media (MEDIA_AUTO_REPLY; skipped when AI is off)
+    reply = media_auto_reply_text() if (ai_enabled and _global_ai_enabled) else ""
+    if reply:
+        await send_whatsapp_text(sender_phone, reply)
+        await add_message(conv_id, "assistant", reply, direction="outbound", source="ai")
 
     logger.info(f"Media ({msg_type}) from {sender_phone} stored in conv {conv_id}, minio={media_key or 'none'}")
     return {"action": "media_stored", "type": msg_type, "phone": sender_phone, "media_key": media_key}

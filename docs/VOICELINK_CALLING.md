@@ -36,6 +36,15 @@ Sarvam settings: `SARVAM_TTS_SPEAKER` (default `simran_enhi_customer`), `SARVAM_
 | Follow-up | Sends `VOICELINK_FOLLOWUP_TEMPLATE` if set. Otherwise sends the usual free-form follow-up, which only reaches callers who messaged us in the last 24 hours. |
 | n8n | Same `call_ended` hook as WhatsApp calls, with extra `channel` and `direction` fields. |
 
+### What the AI knows when a call starts
+
+| Context | Which calls | Details |
+|---|---|---|
+| Call prompt | All | `prompt_voice.md` (incoming) or `prompt_voice_outbound.md` (outgoing). |
+| Knowledge | All | Every `.md` file in `knowledge/` except `prompt_*`. A campaign can limit its calls to chosen files ("Knowledge the AI uses on these calls"; none ticked = all). |
+| Campaign brief, type, language, CSV columns | Campaign calls | Set on the campaign and its recipient list. |
+| Customer memory | All AI calls, phone and WhatsApp | `customer_memory.py`: the person's last 12 WhatsApp messages and last 3 finished calls from the past 90 days, including transcript endings, topics, campaign results (e.g. callback time) and staff notes. Capped at about 4,000 characters. The AI is told to use it naturally and never read it out or quote staff notes. Turn off with `CALL_CUSTOMER_MEMORY=false`; change the window with `CALL_MEMORY_DAYS`. |
+
 ## Outbound calling
 
 You can place outbound calls in three ways:
